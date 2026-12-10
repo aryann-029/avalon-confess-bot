@@ -47,7 +47,7 @@ LOG_TARGETS = {
 
 CONFESS_COOLDOWN =int(os.getenv("CONFESS_COOLDOWN_MIN", "10")) * 60   # seconds
 ANON_PER_HOUR = int(os.getenv("ANON_PER_HOUR", "5"))                   # per sender, per person
-REPORT_THRESHOLD = int(os.getenv("REPORT_THRESHOLD", "5"))             # auto-remove after N reports
+REPORT_THRESHOLD = int(os.getenv("REPORT_THRESHOLD", "10"))            # alert mods again at N reports
 
 MIN_LEN = 10
 MAX_LEN = 1000

@@ -5,8 +5,8 @@ Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
 **Two features in one bot**
 
 1. **Confessions** — users send an anonymous confession → moderators approve it in a private
-   group → it's posted to a public channel as `Confession #N`. Anyone can report a post; it's
-   removed automatically after enough reports.
+   group → it's posted to a public channel as `Confession #N`. Anyone can report a post; mods are
+   alerted on the 1st report and again at 10. Posts are never removed automatically.
 2. **Anonymous inbox** — every user gets a secret link (`t.me/AvalonConfessBot?start=xxxx`).
    Anyone who opens it can message them anonymously. The owner can reply (both stay
    anonymous), block, or report each message, pause the inbox, or reset the link.
@@ -97,6 +97,7 @@ Telegram returns a `Conflict` error.
 ## Safety notes
 
 - Rules ban naming real people, harassment, explicit content and personal info.
-- Every confession is reviewed before posting; channel posts can be reported.
+- Every confession is reviewed before posting; channel posts can be reported (one report per
+  person per post, mods alerted only on the 1st and 10th report, removal is always a mod's decision).
 - Anonymous messages can be blocked (the sender isn't told) and reported to moderators.
 - Rate limits: one confession per 10 min, 20 anonymous messages per hour to the same person.

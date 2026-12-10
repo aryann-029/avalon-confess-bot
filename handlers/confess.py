@@ -165,21 +165,22 @@ async def report_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await query.answer("You already reported this one.", show_alert=True)
     await query.answer("🚩 Thanks — the moderators will take a look.", show_alert=True)
 
+    # Posts are never removed automatically (reports can be faked) — only a mod removes them.
+    # To avoid floods, mods are alerted only twice per post: on the 1st report and when
+    # it reaches REPORT_THRESHOLD. Every other report is just counted silently.
     count = db.report_count(c["id"])
-    await logs.send(context.bot, "mod",
-                    f"🚩 <b>Report</b> on #{c['public_no']} ({count} total)\n"
-                    f"by {logs.who_tg(query.from_user)}\nauthor {logs.who(c['user_id'])}")
-    header = None
-    if count >= config.REPORT_THRESHOLD:
-        await remove_from_channel(context.bot, c)
-        db.set_status(c["id"], "removed")
-        header = f"🚩 <b>Confession #{c['public_no']} auto-removed</b> after {count} reports"
-    elif count == 1:
+    if count == 1:
         header = f"🚩 <b>Confession #{c['public_no']} was reported</b>"
-    if header:
-        await safe_send(context.bot, config.ADMIN_CHAT_ID,
-                        f"{header}\n\n{quote(c['text'])}",
-                        reply_markup=kb.report_review(c["id"]))
+    elif count == config.REPORT_THRESHOLD:
+        header = (f"🚨 <b>Confession #{c['public_no']} has {count} reports</b> — "
+                  f"please review it")
+    else:
+        return
+    await safe_send(context.bot, config.ADMIN_CHAT_ID, f"{header}\n\n{quote(c['text'])}",
+                    reply_markup=kb.report_review(c["id"]))
+    await logs.send(context.bot, "mod",
+                    f"{header}\nlatest reporter {logs.who_tg(query.from_user)}\n"
+                    f"author {logs.who(c['user_id'])}")
 
 
 def register(app):
