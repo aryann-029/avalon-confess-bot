@@ -1,0 +1,87 @@
+# 🌙 Avalon — anonymous confessions & anonymous inbox bot
+
+Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
+
+**Two features in one bot**
+
+1. **Confessions** — users send an anonymous confession → moderators approve it in a private
+   group → it's posted to a public channel as `Confession #N`. Anyone can report a post; it's
+   removed automatically after enough reports.
+2. **Anonymous inbox** — every user gets a secret link (`t.me/AvalonConfessBot?start=xxxx`).
+   Anyone who opens it can message them anonymously. The owner can reply (both stay
+   anonymous), block, or report each message, pause the inbox, or reset the link.
+
+Nobody's name is ever shown: not to other users, not to the people they message, not to
+moderators. Telegram IDs are stored only so users can manage their posts and abusers can be banned.
+
+## Project structure
+
+```
+main.py              starts the bot, registers every module
+config.py            settings from environment variables
+db.py                SQLite tables + all queries
+texts.py             all user-facing text (edit the bot's voice here)
+keyboards.py         all inline buttons
+utils.py             formatting + safe send/delete helpers
+handlers/
+  router.py          lets modules plug into the menu, /start links and text input
+  core.py            step 1 – /start, menu, /help, /rules, /cancel, /id, ban gatekeeper
+  confess.py         step 2 – /confess, moderation queue, channel posts, reports
+  browse.py          step 3 – /random, /latest, /search, /mine, /delete
+  anon.py            step 4 – /mylink, /resetlink, /pause, anonymous messages & replies
+  admin.py           step 5 – /stats, /ban, /unban
+```
+
+The git history has one commit per step, so you can read the project in the order it was built.
+
+## Commands
+
+| Users | | Moderators (in the admin group or DM) | |
+|---|---|---|---|
+| `/start` | menu | `/stats` | numbers |
+| `/confess` | new confession | `/ban c42` | ban author of confession ID 42 |
+| `/random` `/latest` | read | `/ban m17` | ban sender of reported message m17 |
+| `/search word` | search | `/unban c42` | undo |
+| `/mine` `/delete` | your posts | `/id` | show chat/user ID (setup) |
+| `/mylink` `/resetlink` `/pause` | inbox | | |
+| `/rules` `/help` `/cancel` | | | |
+
+## Setup (one time)
+
+1. **Bot** — already created with @BotFather. Keep the token secret. In BotFather run
+   `/setjoingroups` → keep **Enabled** for now (needed to add it to the admin group), then
+   disable it after step 3. Commands are set automatically when the bot starts.
+2. **Channel** — create a public channel (e.g. `@AvalonConfessions`). Add the bot as **admin**
+   with *Post*, *Edit* and *Delete messages* rights.
+3. **Admin group** — create a private group for moderators, add the bot, and send `/id` there.
+   The `Chat ID` (starts with `-100`) is your `ADMIN_CHAT_ID`. DM the bot `/id` to get your own
+   user ID for `ADMIN_IDS`.
+4. **Variables** — copy `.env.example` to `.env` and fill it in.
+
+## Run locally
+
+```bash
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
+
+Only **one** copy of the bot can run at a time. Stop the local one before deploying, or
+Telegram returns a `Conflict` error.
+
+## Deploy on Railway
+
+1. New Project → **Deploy from GitHub repo** → pick this repo.
+2. **Variables** tab → add everything from `.env.example`, with `DB_PATH=/data/avalon.db`.
+3. **Add a Volume** to the service, mount path `/data`.
+   ⚠️ Without a volume the database is wiped on every redeploy.
+4. Deploy. `railway.json` already sets the start command (`python main.py`).
+   No public domain is needed (the bot uses polling).
+5. Check **Deploy Logs** for `Avalon is running as @AvalonConfessBot`.
+
+## Safety notes
+
+- Rules ban naming real people, harassment, explicit content and personal info.
+- Every confession is reviewed before posting; channel posts can be reported.
+- Anonymous messages can be blocked (the sender isn't told) and reported to moderators.
+- Rate limits: one confession per 10 min, 5 anonymous messages per hour to the same person.

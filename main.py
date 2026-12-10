@@ -6,10 +6,10 @@ from telegram.ext import Application
 
 import config
 import db
-from handlers import anon, browse, confess, core
+from handlers import admin, anon, browse, confess, core
 
-# Each step of the project adds a module here.
-MODULES = (core, confess, browse, anon)
+# Each step of the project adds a module here (core must stay first).
+MODULES = (core, confess, browse, anon, admin)
 
 COMMANDS = [
     ("start", "Main menu"),
