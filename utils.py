@@ -29,8 +29,18 @@ def quote(text: str, limit: int | None = None) -> str:
     return f"<{tag}>{esc(text)}</blockquote>"
 
 
-def fmt_confession(no: int, text: str) -> str:
-    return f"🌙 <b>Confession #{no}</b>\n\n{quote(text)}"
+def fmt_confession(no: int, text: str, mood: str | None = None) -> str:
+    """In-bot view of a confession."""
+    import moods
+    tag = f" · {moods.label(mood)}" if moods.label(mood) else ""
+    return f"🌙 <b>Confession #{no}</b>{tag}\n{quote(text)}"
+
+
+def fmt_channel_post(no: int, text: str, mood: str | None = None) -> str:
+    """Clean card for the public channel."""
+    import moods
+    tags = " ".join(t for t in (f"#confession{no}", moods.hashtag(mood)) if t)
+    return f"{fmt_confession(no, text, mood)}\n🕊 <i>anonymous</i> · {tags}"
 
 
 def ago(ts: int) -> str:

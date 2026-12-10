@@ -1,6 +1,7 @@
 """Step 4: personal anonymous links (/mylink). Anyone who opens t.me/<bot>?start=<code>
 can message the link owner anonymously; the owner can reply, block or report."""
 from telegram import Update
+from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, filters
 
 import config
@@ -57,6 +58,8 @@ async def inbox_settings_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 @router.on_deep_link
 async def open_link(update: Update, context: ContextTypes.DEFAULT_TYPE, code: str):
+    if code.startswith("cr-") and code[3:].isdigit():   # "💌 Reply to author" on a channel post
+        return await _reply_to_confession(update, context, int(code[3:]))
     owner = db.link_owner(code)
     if owner is None:
         return await respond(update, "😕 <b>This link doesn't work</b>\n\nIt's invalid or was reset.",
@@ -67,11 +70,34 @@ async def open_link(update: Update, context: ContextTypes.DEFAULT_TYPE, code: st
     await _start_writing(update, context, owner)
 
 
-async def _start_writing(update, context, owner: int):
+async def _start_writing(update, context, owner: int, confession=None):
     if db.is_paused(owner):
         return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
+    if confession:
+        router.set_state(context, "anon", owner, confession["id"])
+        return await respond(update,
+                             f"💌 <b>Reply to the author of Confession #{confession['public_no']}</b>\n"
+                             f"{quote(confession['text'], 300)}\n"
+                             "Type your message. They won't see who you are.\n\n"
+                             "<i>Be kind — they can block and report you, and the Avalon admin "
+                             "can see who sent it.</i>", kb.cancel())
     router.set_state(context, "anon", owner)
     await respond(update, texts.ANON_PROMPT, kb.cancel())
+
+
+async def _reply_to_confession(update, context, cid: int):
+    c = db.get_confession(cid)
+    if not c or c["status"] != "approved":
+        return await respond(update, "😕 This confession is no longer available.", kb.home())
+    if c["user_id"] == update.effective_user.id:
+        return await respond(update, "😄 That's your own confession!", kb.home())
+    await _start_writing(update, context, c["user_id"], confession=c)
+
+
+async def reply_confession_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """💌 Reply to author button in the in-bot reader."""
+    await update.callback_query.answer()
+    await _reply_to_confession(update, context, int(update.callback_query.data.split(":")[1]))
 
 
 async def again_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -80,12 +106,15 @@ async def again_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not m or m["sender_id"] != query.from_user.id:
         return await query.answer("Not available.", show_alert=True)
     await query.answer()
-    await _start_writing(update, context, m["recipient_id"])
+    c = db.get_confession(m["confession_id"]) if m["confession_id"] else None
+    await _start_writing(update, context, m["recipient_id"], confession=c)
 
 
 @router.on_state("anon")
-async def got_anon(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str, owner: int):
-    await _deliver(update, context, text, recipient=owner, reply_to=None)
+async def got_anon(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str, owner: int,
+                   confession_id: int | None = None):
+    c = db.get_confession(confession_id) if confession_id else None
+    await _deliver(update, context, text, recipient=owner, reply_to=None, confession=c)
 
 
 @router.on_state("reply")
@@ -97,7 +126,7 @@ async def got_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: st
     await _deliver(update, context, text, recipient=original["sender_id"], reply_to=original)
 
 
-async def _deliver(update, context, text: str, recipient: int, reply_to):
+async def _deliver(update, context, text: str, recipient: int, reply_to, confession=None):
     uid = update.effective_user.id
     text = text.strip()
     if len(text) > config.MAX_LEN:
@@ -113,21 +142,28 @@ async def _deliver(update, context, text: str, recipient: int, reply_to):
         return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
 
     router.clear_state(context)
-    mid = db.add_message(uid, recipient, text, reply_to["id"] if reply_to else None)
+    mid = db.add_message(uid, recipient, text, reply_to["id"] if reply_to else None,
+                         confession["id"] if confession else None)
     blocked = db.is_blocked(recipient, uid)
 
     status = "🚫 blocked — not delivered" if blocked else "delivered"
     if not blocked:
         if reply_to:
             header = f"💬 <b>New reply</b>\n<i>to: “{esc(shorten(reply_to['text'], 80))}”</i>\n\n"
+        elif confession:
+            header = (f"💌 <b>Someone replied to your Confession #{confession['public_no']}</b>\n"
+                      f"<i>“{esc(shorten(confession['text'], 80))}”</i>\n\n")
         else:
             header = "📩 <b>New anonymous message</b>\n\n"
         sent = await safe_send(context.bot, recipient, header + quote(text),
                                reply_markup=kb.inbox(mid))
-        if not sent:
+        if sent:
+            db.set_delivered(mid, sent.message_id)
+        else:
             status = "⚠️ failed — recipient stopped the bot"
 
-    kind = "Reply" if reply_to else "Anonymous message"
+    kind = ("Reply" if reply_to else
+            f"Reply to Confession #{confession['public_no']}" if confession else "Anonymous message")
     await logs.send(context.bot, "inbox",
                     f"📩 <b>{kind}</b> · m{mid} · {status}\n"
                     f"from {logs.who(uid)}\nto {logs.who(recipient)}\n\n{quote(text)}")
@@ -136,7 +172,37 @@ async def _deliver(update, context, text: str, recipient: int, reply_to):
         return await respond(update, "😕 Couldn't deliver — they may have stopped the bot.",
                              kb.home())
     # Blocked senders see the normal confirmation, so they don't know they're blocked.
-    await respond(update, "✅ <b>Sent anonymously!</b>", kb.after_send(None if reply_to else mid))
+    await respond(update, "✅ <b>Sent anonymously!</b>\n\n<i>Changed your mind? You can unsend it "
+                          "for the next 48 hours.</i>", kb.after_send(mid, again=not reply_to))
+
+
+UNSEND_WINDOW = 48 * 3600   # Telegram only lets bots delete messages for 48 hours
+
+
+async def unsend_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    m = db.get_message(int(query.data.split(":")[1]))
+    if not m or m["sender_id"] != query.from_user.id:
+        return await query.answer("Not available.", show_alert=True)
+    if m["unsent"]:
+        return await query.answer("Already unsent.", show_alert=True)
+    if db.now() - m["created_at"] > UNSEND_WINDOW:
+        return await query.answer("⏳ Too late — messages can only be unsent within 48 hours.",
+                                  show_alert=True)
+    if m["delivered_msg_id"]:
+        try:
+            await context.bot.delete_message(m["recipient_id"], m["delivered_msg_id"])
+        except TelegramError:
+            try:
+                await context.bot.edit_message_text("↩️ <i>This message was unsent.</i>",
+                                                    chat_id=m["recipient_id"],
+                                                    message_id=m["delivered_msg_id"], parse_mode="HTML")
+            except TelegramError:
+                pass
+    db.mark_unsent(m["id"])
+    await logs.send(context.bot, "inbox", f"↩️ <b>Unsent</b> m{m['id']} by {logs.who(m['sender_id'])}")
+    await query.answer("↩️ Unsent")
+    await respond(update, "↩️ <b>Message unsent.</b>\n\nIt was removed from their chat.", kb.home())
 
 
 # ---------------------------------------------------------------- buttons under a received message
@@ -147,7 +213,7 @@ async def inbox_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     _, action, mid = query.data.split(":")
     m = db.get_message(int(mid))
     uid = query.from_user.id
-    if not m or m["recipient_id"] != uid:
+    if not m or m["recipient_id"] != uid or m["unsent"]:
         return await query.answer("Not available.", show_alert=True)
 
     if action == "reply":
@@ -187,4 +253,6 @@ def register(app):
     app.add_handler(CommandHandler("pause", pause_cmd, filters=private))
     app.add_handler(CallbackQueryHandler(inbox_settings_cb, pattern=r"^inbox:(toggle|reset)$"))
     app.add_handler(CallbackQueryHandler(again_cb, pattern=r"^anon:again:\d+$"))
+    app.add_handler(CallbackQueryHandler(reply_confession_cb, pattern=r"^cr:\d+$"))
+    app.add_handler(CallbackQueryHandler(unsend_cb, pattern=r"^un:\d+$"))
     app.add_handler(CallbackQueryHandler(inbox_cb, pattern=r"^am:(reply|block|unblock|report):\d+$"))

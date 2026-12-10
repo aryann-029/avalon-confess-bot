@@ -10,9 +10,10 @@ import config
 import db
 import keyboards as kb
 import logs
+import moods
 import texts
 from handlers import router
-from utils import (HTML, esc, fmt_confession, mark_done, post_url, quote, remove_from_channel,
+from utils import (HTML, NO_PREVIEW, esc, fmt_channel_post, mark_done, post_url, quote, remove_from_channel,
                    respond, safe_send)
 
 log = logging.getLogger(__name__)
@@ -48,42 +49,68 @@ async def got_confession(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
             reply_markup=kb.cancel())
     router.clear_state(context)
     context.user_data["draft"] = text
+    context.user_data.pop("draft_mood", None)
+    await _ask_mood(update, text)
+
+
+async def _ask_mood(update, text: str):
+    await respond(update, f"{quote(text, 400)}\n\n🎭 <b>Pick a mood</b> for your confession:",
+                  kb.pick_mood())
+
+
+async def _show_preview(update, text: str, mood: str | None):
+    tag = f" · {moods.label(mood)}" if mood else ""
     await respond(update,
-                  f"👀 <b>Preview</b>\n\n{quote(text)}\n\n"
-                  f"<i>{len(text)} characters · posted anonymously after review</i>",
+                  f"👀 <b>Preview</b> — this is how it will look\n\n"
+                  f"🌙 <b>Confession #…</b>{tag}\n{quote(text)}\n"
+                  f"🕊 <i>anonymous</i> {moods.hashtag(mood)}\n\n"
+                  f"<i>{len(text)} characters · posted after a moderator reviews it</i>",
                   kb.confirm_confession())
 
 
 async def confirm_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    if query.data in ("cf:pick",) or query.data.startswith("cf:mood:"):
+        text = context.user_data.get("draft")
+        if not text:
+            return await query.answer("This draft expired. Use /confess again.", show_alert=True)
+        await query.answer()
+        if query.data == "cf:pick":
+            return await _ask_mood(update, text)
+        mood = query.data.split(":")[2]
+        context.user_data["draft_mood"] = mood if mood in moods.MOODS else None
+        return await _show_preview(update, text, context.user_data["draft_mood"])
     if query.data == "cf:cancel":
         context.user_data.pop("draft", None)
         await query.answer("Discarded")
         return await respond(update, "🗑 <b>Confession discarded.</b>", kb.home())
     if query.data == "cf:edit":
         context.user_data.pop("draft", None)
+        context.user_data.pop("draft_mood", None)
         router.set_state(context, "confess")
         await query.answer()
         return await respond(update, "✏️ <b>Rewrite</b>\n\nSend the new version of your confession.",
                              kb.cancel())
 
     text = context.user_data.pop("draft", None)
+    mood = context.user_data.pop("draft_mood", None)
     if not text:
         return await query.answer("This draft expired. Use /confess again.", show_alert=True)
     user = query.from_user
     if cooldown_left(user.id):
         return await query.answer("⏳ Cooldown is still active.", show_alert=True)
 
-    cid = db.add_confession(user.id, text)
+    cid = db.add_confession(user.id, text, mood)
+    tag = f" · {moods.label(mood)}" if mood else ""
     msg = await safe_send(context.bot, config.ADMIN_CHAT_ID,
-                          f"🆕 <b>New confession</b> · ID {cid}\n\n{quote(text)}",
+                          f"🆕 <b>New confession</b> · ID {cid}{tag}\n\n{quote(text)}",
                           reply_markup=kb.admin_review(cid))
     if msg:
         db.set_admin_msg(cid, msg.message_id)
     else:
         log.error("Could not deliver confession %s to admin chat — check ADMIN_CHAT_ID", cid)
     await logs.send(context.bot, "confessions",
-                    f"📝 <b>Confession submitted</b> · ID {cid}\n👤 {logs.who_tg(user)}\n\n{quote(text)}")
+                    f"📝 <b>Confession submitted</b> · ID {cid}{tag}\n👤 {logs.who_tg(user)}\n\n{quote(text)}")
     await query.answer("Submitted!")
     await respond(update,
                   f"✅ <b>Submitted!</b>\n\nA moderator will review it soon — I'll message you "
@@ -112,7 +139,8 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return await query.answer(f"Already {c['status']}.", show_alert=True)
         try:
             post = await context.bot.send_message(
-                config.CHANNEL_ID, fmt_confession(no, c["text"]), parse_mode=HTML,
+                config.CHANNEL_ID, fmt_channel_post(no, c["text"], c["mood"]), parse_mode=HTML,
+                link_preview_options=NO_PREVIEW,
                 reply_markup=kb.channel_post(c["id"], context.bot.username))
         except TelegramError as e:
             db.revert_approval(c["id"])

@@ -2,7 +2,14 @@
 
 Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
 
-**Two features in one bot**
+**Features**
+
+- Clean-card channel posts with mood, hashtags and 💌 Reply to author / 🤫 Confess / 🚩 Report
+- Moods (💘 😳 💔 😂 😔 🤫 😤 🎓 ✨) picked when confessing; browse confessions by mood
+- 💌 Reply to author: readers message a confession's writer anonymously (lands in their inbox)
+- ↩️ Unsend: anonymous messages can be deleted from both sides within 48 hours
+
+**Two main parts**
 
 1. **Confessions** — users send an anonymous confession → moderators approve it in a private
    group → it's posted to a public channel as `Confession #N`. Anyone can report a post; mods are
@@ -31,6 +38,7 @@ Add the bot to each log chat (as admin if it's a channel) and send `/id` there t
 
 ```
 main.py              starts the bot, registers every module
+moods.py             confession moods (add/edit them here)
 config.py            settings from environment variables
 db.py                SQLite tables + all queries
 texts.py             all user-facing text (edit the bot's voice here)

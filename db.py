@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS confessions (
     text           TEXT    NOT NULL,
     status         TEXT    NOT NULL DEFAULT 'pending',
     public_no      INTEGER UNIQUE,          -- number shown in the channel, given on approval
+    mood           TEXT,                    -- key from moods.MOODS
     created_at     INTEGER NOT NULL,
     admin_msg_id   INTEGER,
     channel_msg_id INTEGER
@@ -56,7 +57,10 @@ CREATE TABLE IF NOT EXISTS messages (
     text         TEXT    NOT NULL,
     reply_to     INTEGER,
     created_at   INTEGER NOT NULL,
-    reported     INTEGER NOT NULL DEFAULT 0
+    reported     INTEGER NOT NULL DEFAULT 0,
+    confession_id    INTEGER,               -- set when it's a reply to a confession's author
+    delivered_msg_id INTEGER,               -- bot's message in the recipient's chat (for unsend)
+    unsent       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_msg_pair ON messages(sender_id, recipient_id, created_at);
 
@@ -84,12 +88,21 @@ def init() -> None:
     _conn.commit()
 
 
+NEW_COLUMNS = {
+    "users": (("username", "TEXT"), ("name", "TEXT"), ("last_seen", "INTEGER")),
+    "confessions": (("mood", "TEXT"),),
+    "messages": (("confession_id", "INTEGER"), ("delivered_msg_id", "INTEGER"),
+                 ("unsent", "INTEGER NOT NULL DEFAULT 0")),
+}
+
+
 def _migrate() -> None:
     """Add columns that newer versions need to a database created by an older version."""
-    have = {row["name"] for row in _conn.execute("PRAGMA table_info(users)")}
-    for column, kind in (("username", "TEXT"), ("name", "TEXT"), ("last_seen", "INTEGER")):
-        if column not in have:
-            _conn.execute(f"ALTER TABLE users ADD COLUMN {column} {kind}")
+    for table, columns in NEW_COLUMNS.items():
+        have = {row["name"] for row in _conn.execute(f"PRAGMA table_info({table})")}
+        for column, kind in columns:
+            if column not in have:
+                _conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
 def now() -> int:
@@ -165,10 +178,10 @@ def set_paused(user_id: int, paused: bool) -> None:
 
 # ---------------------------------------------------------------- confessions
 
-def add_confession(user_id: int, text: str) -> int:
+def add_confession(user_id: int, text: str, mood: str | None = None) -> int:
     return _run(
-        "INSERT INTO confessions(user_id, text, created_at) VALUES (?, ?, ?)",
-        (user_id, text, now()),
+        "INSERT INTO confessions(user_id, text, mood, created_at) VALUES (?, ?, ?, ?)",
+        (user_id, text, mood, now()),
     ).lastrowid
 
 
@@ -224,12 +237,18 @@ def set_status(cid: int, status: str, only_from: tuple[str, ...] | None = None) 
     return cur.rowcount > 0
 
 
-def approved_count() -> int:
+def approved_count(mood: str | None = None) -> int:
+    if mood:
+        return _one("SELECT COUNT(*) FROM confessions WHERE status = 'approved' AND mood = ?",
+                    (mood,))[0]
     return _one("SELECT COUNT(*) FROM confessions WHERE status = 'approved'")[0]
 
 
-def approved_at(offset: int):
+def approved_at(offset: int, mood: str | None = None):
     """Approved confession number `offset` counting from the newest (0 = newest)."""
+    if mood:
+        return _one("SELECT * FROM confessions WHERE status = 'approved' AND mood = ? "
+                    "ORDER BY public_no DESC LIMIT 1 OFFSET ?", (mood, offset))
     return _one("SELECT * FROM confessions WHERE status = 'approved' "
                 "ORDER BY public_no DESC LIMIT 1 OFFSET ?", (offset,))
 
@@ -280,6 +299,8 @@ def report_count(cid: int) -> int:
 def _new_code() -> str:
     while True:
         code = secrets.token_urlsafe(6)  # 8 chars, unguessable
+        if code.startswith("cr-"):       # reserved for "reply to confession" deep links
+            continue
         if not _one("SELECT 1 FROM links WHERE code = ?", (code,)):
             return code
 
@@ -305,12 +326,21 @@ def link_owner(code: str) -> int | None:
 
 # ---------------------------------------------------------------- anonymous messages
 
-def add_message(sender_id: int, recipient_id: int, text: str, reply_to: int | None = None) -> int:
+def add_message(sender_id: int, recipient_id: int, text: str, reply_to: int | None = None,
+                confession_id: int | None = None) -> int:
     return _run(
-        "INSERT INTO messages(sender_id, recipient_id, text, reply_to, created_at) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (sender_id, recipient_id, text, reply_to, now()),
+        "INSERT INTO messages(sender_id, recipient_id, text, reply_to, confession_id, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (sender_id, recipient_id, text, reply_to, confession_id, now()),
     ).lastrowid
+
+
+def set_delivered(mid: int, msg_id: int) -> None:
+    _run("UPDATE messages SET delivered_msg_id = ? WHERE id = ?", (msg_id, mid))
+
+
+def mark_unsent(mid: int) -> bool:
+    return _run("UPDATE messages SET unsent = 1 WHERE id = ? AND unsent = 0", (mid,)).rowcount > 0
 
 
 def get_message(mid: int):

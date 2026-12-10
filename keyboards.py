@@ -1,5 +1,7 @@
 from urllib.parse import quote
 
+import moods
+
 from telegram import InlineKeyboardButton as Btn
 from telegram import InlineKeyboardMarkup as Markup
 
@@ -33,11 +35,23 @@ def cancel():
 
 # ---------------------------------------------------------------- confessions
 
+def _mood_grid(prefix: str):
+    items = [Btn(f"{e} {n}", callback_data=f"{prefix}{key}") for key, (e, n) in moods.MOODS.items()]
+    return [items[i:i + 3] for i in range(0, len(items), 3)]
+
+
+def pick_mood():
+    return Markup(_mood_grid("cf:mood:") + [
+        [Btn("✏️ Rewrite", callback_data="cf:edit"), Btn("🗑 Discard", callback_data="cf:cancel")],
+    ])
+
+
 def confirm_confession():
     return Markup([
         [Btn("✅ Submit for review", callback_data="cf:send")],
-        [Btn("✏️ Rewrite", callback_data="cf:edit"),
-         Btn("🗑 Discard", callback_data="cf:cancel")],
+        [Btn("🎭 Change mood", callback_data="cf:pick"),
+         Btn("✏️ Rewrite", callback_data="cf:edit")],
+        [Btn("🗑 Discard", callback_data="cf:cancel")],
     ])
 
 
@@ -61,31 +75,43 @@ def report_review(cid: int):
 
 
 def channel_post(cid: int, bot_username: str):
-    return Markup([[Btn("🚩 Report", callback_data=f"rep:{cid}"),
-                    Btn("🤫 Confess anonymously", url=f"https://t.me/{bot_username}")]])
+    return Markup([
+        [Btn("💌 Reply to author", url=f"https://t.me/{bot_username}?start=cr-{cid}"),
+         Btn("🤫 Confess", url=f"https://t.me/{bot_username}")],
+        [Btn("🚩 Report", callback_data=f"rep:{cid}")],
+    ])
 
 
 def view_post(url: str | None):
     return Markup([[Btn("👀 View post", url=url)]]) if url else None
 
 
-def browse(offset: int, total: int, cid: int):
+def browse(offset: int, total: int, cid: int, mood: str | None = None):
+    m = f":{mood}" if mood else ""
     nav = []
     if offset > 0:
-        nav.append(Btn("⬅️ Newer", callback_data=f"br:{offset - 1}"))
+        nav.append(Btn("⬅️ Newer", callback_data=f"br:{offset - 1}{m}"))
     nav.append(Btn(f"{offset + 1} / {total}", callback_data="noop"))
     if offset + 1 < total:
-        nav.append(Btn("Older ➡️", callback_data=f"br:{offset + 1}"))
+        nav.append(Btn("Older ➡️", callback_data=f"br:{offset + 1}{m}"))
     return Markup([
         nav,
-        [Btn("🎲 Random", callback_data="br:rand"),
+        [Btn("💌 Reply to author", callback_data=f"cr:{cid}"),
          Btn("🚩 Report", callback_data=f"rep:{cid}")],
+        [Btn("🎲 Random", callback_data=f"br:rand{m}"),
+         Btn(f"🎭 {moods.label(mood) or 'Moods'}", callback_data="brmoods")],
         [Btn("🤫 Confess", callback_data="menu:confess"), home_btn()],
     ])
 
 
+def browse_moods():
+    return Markup([[Btn("📖 All confessions", callback_data="br:0")]] + _mood_grid("br:0:") +
+                  [[home_btn()]])
+
+
 def empty_feed():
-    return Markup([[Btn("🤫 Be the first", callback_data="menu:confess"), home_btn()]])
+    return Markup([[Btn("🤫 Be the first", callback_data="menu:confess")],
+                   [Btn("🎭 Other moods", callback_data="brmoods"), home_btn()]])
 
 
 def search_done():
@@ -127,9 +153,11 @@ def inbox(mid: int, blocked: bool = False):
     return Markup(rows)
 
 
-def after_send(mid: int | None):
+def after_send(mid: int | None, again: bool = True, unsend: bool = True):
     rows = []
-    if mid:
+    if mid and unsend:
+        rows.append([Btn("↩️ Unsend", callback_data=f"un:{mid}")])
+    if mid and again:
         rows.append([Btn("✉️ Send another", callback_data=f"anon:again:{mid}")])
     rows.append([Btn("🔗 Get your own link", callback_data="menu:mylink"), home_btn()])
     return Markup(rows)

@@ -5,7 +5,7 @@ WELCOME = (
     "<i>Say what you can't say out loud.</i>\n\n"
     "🤫 <b>Confess</b> — post anonymously to the Avalon channel\n"
     "🔗 <b>My link</b> — let anyone send you anonymous messages\n"
-    "📖 <b>Read</b> — browse everyone's confessions\n\n"
+    "📖 <b>Read</b> — browse confessions by mood, reply to their authors anonymously\n\n"
     "🔒 Nobody sees who you are — not other users, not moderators. Only the Avalon admin can, to stop harassment."
 )
 
@@ -24,11 +24,12 @@ RULES = (
 HELP = (
     "❓ <b>How Avalon works</b>\n\n"
     "<b>🤫 Confessions</b>\n"
-    "Write a confession → a moderator reviews it → it's posted anonymously in the channel.\n"
+    "Write a confession, pick a mood → a moderator reviews it → it's posted anonymously in the "
+    "channel. Readers can tap 💌 <b>Reply to author</b> to message the writer anonymously.\n"
     "/confess · /latest · /random · /search · /mine · /delete\n\n"
     "<b>🔗 Anonymous inbox</b>\n"
     "Share your link. Anyone who opens it can message you without you seeing who they are. "
-    "Reply, block or report any message.\n"
+    "Reply, block or report any message. Sent something by mistake? ↩️ Unsend it within 48 hours.\n"
     "/mylink · /resetlink · /pause\n\n"
     "/rules · /cancel"
 )

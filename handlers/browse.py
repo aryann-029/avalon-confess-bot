@@ -7,6 +7,7 @@ from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, fil
 import db
 import keyboards as kb
 import logs
+import moods
 from handlers import router
 from utils import ago, esc, fmt_confession, quote, remove_from_channel, respond, shorten
 
@@ -14,17 +15,20 @@ STATUS = {"pending": "⏳ Pending", "approved": "✅ Posted", "rejected": "❌ R
           "removed": "🚫 Removed"}
 
 
-async def show_page(update: Update, offset: int | None):
+async def show_page(update: Update, offset: int | None, mood: str | None = None):
     """One confession per screen with Newer / Older buttons. offset None = random."""
-    total = db.approved_count()
+    mood = mood if mood in moods.MOODS else None
+    total = db.approved_count(mood)
     if total == 0:
-        return await respond(update, "📭 <b>No confessions yet</b>\n\nBe the first one!",
+        where = f" in {moods.label(mood)}" if mood else ""
+        return await respond(update, f"📭 <b>No confessions{where} yet</b>\n\nBe the first one!",
                              kb.empty_feed())
     offset = random.randrange(total) if offset is None else max(0, min(offset, total - 1))
-    c = db.approved_at(offset)
+    c = db.approved_at(offset, mood)
     await respond(update,
-                  f"{fmt_confession(c['public_no'], c['text'])}\n\n<i>🕒 {ago(c['created_at'])}</i>",
-                  kb.browse(offset, total, c["id"]))
+                  f"{fmt_confession(c['public_no'], c['text'], c['mood'])}\n"
+                  f"<i>🕒 {ago(c['created_at'])}</i>",
+                  kb.browse(offset, total, c["id"], mood))
 
 
 @router.on_menu("latest")
@@ -41,8 +45,11 @@ async def browse_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     router.clear_state(context)
-    arg = query.data.split(":")[1]
-    await show_page(update, None if arg == "rand" else int(arg))
+    if query.data == "brmoods":
+        return await respond(update, "🎭 <b>Browse by mood</b>\n\nWhat do you feel like reading?",
+                             kb.browse_moods())
+    _, arg, *rest = query.data.split(":")
+    await show_page(update, None if arg == "rand" else int(arg), rest[0] if rest else None)
 
 
 # ---------------------------------------------------------------- search
@@ -68,7 +75,7 @@ async def _do_search(update: Update, query: str):
     rows = db.search(query, 8)
     if not rows:
         return await respond(update, f"🔍 Nothing found for “{esc(query)}”.", kb.search_done())
-    items = "\n\n".join(f"<b>#{c['public_no']}</b> · <i>{ago(c['created_at'])}</i>\n"
+    items = "\n\n".join(f"<b>#{c['public_no']}</b> {moods.label(c['mood'])} · <i>{ago(c['created_at'])}</i>\n"
                         f"{quote(c['text'], 300)}" for c in rows)
     await respond(update, f"🔍 <b>{len(rows)} result(s) for “{esc(query)}”</b>\n\n{items}",
                   kb.search_done())
@@ -126,5 +133,5 @@ def register(app):
     app.add_handler(CommandHandler("search", search_cmd, filters=private))
     app.add_handler(CommandHandler("mine", mine_cmd, filters=private))
     app.add_handler(CommandHandler("delete", delete_cmd, filters=private))
-    app.add_handler(CallbackQueryHandler(browse_cb, pattern=r"^br:(\d+|rand)$"))
+    app.add_handler(CallbackQueryHandler(browse_cb, pattern=r"^(br:(\d+|rand)(:[a-z]+)?|brmoods)$"))
     app.add_handler(CallbackQueryHandler(delete_cb, pattern=r"^(del|delok):\d+$"))
