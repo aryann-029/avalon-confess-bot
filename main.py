@@ -1,0 +1,42 @@
+"""Avalon — anonymous confessions & anonymous inbox bot.  Run:  python main.py"""
+import logging
+
+from telegram import BotCommand, BotCommandScopeAllPrivateChats, Update
+from telegram.ext import Application
+
+import config
+import db
+from handlers import core
+
+# Each step of the project adds a module here.
+MODULES = (core,)
+
+COMMANDS = [
+    ("start", "Main menu"),
+    ("help", "All commands"),
+    ("rules", "Rules"),
+]
+
+logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+log = logging.getLogger("avalon")
+
+
+async def post_init(app: Application):
+    await app.bot.set_my_commands([BotCommand(c, d) for c, d in COMMANDS],
+                                  scope=BotCommandScopeAllPrivateChats())
+    log.info("Avalon is running as @%s", app.bot.username)
+    if not config.ADMIN_IDS:
+        log.warning("ADMIN_IDS is empty — nobody can approve confessions!")
+
+
+def main():
+    db.init()
+    app = Application.builder().token(config.BOT_TOKEN).post_init(post_init).build()
+    for module in MODULES:
+        module.register(app)
+    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,40 @@
+"""All settings come from environment variables (Railway Variables, or a local .env file)."""
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _required(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise SystemExit(f"Missing required environment variable: {name} (see .env.example)")
+    return value
+
+
+def _chat_id(value: str):
+    """'-1001234567890' -> int, '@mychannel' -> str."""
+    return int(value) if value.lstrip("-").isdigit() else value
+
+
+BOT_TOKEN = _required("BOT_TOKEN")
+
+# Telegram user IDs of moderators, comma separated: "123,456"
+ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x}
+
+# Private group where confessions wait for approval and reports arrive
+ADMIN_CHAT_ID = _chat_id(_required("ADMIN_CHAT_ID"))
+
+# Public channel where approved confessions are posted (@username or -100... id)
+CHANNEL_ID = _chat_id(_required("CHANNEL_ID"))
+
+# On Railway, point this at a volume (e.g. /data/avalon.db) or the DB is wiped on every deploy
+DB_PATH = os.getenv("DB_PATH", "avalon.db")
+
+CONFESS_COOLDOWN = int(os.getenv("CONFESS_COOLDOWN_MIN", "10")) * 60   # seconds
+ANON_PER_HOUR = int(os.getenv("ANON_PER_HOUR", "5"))                   # per sender, per person
+REPORT_THRESHOLD = int(os.getenv("REPORT_THRESHOLD", "5"))             # auto-remove after N reports
+
+MIN_LEN = 10
+MAX_LEN = 1000
