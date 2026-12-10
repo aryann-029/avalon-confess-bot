@@ -6,10 +6,10 @@ from telegram.ext import Application
 
 import config
 import db
-from handlers import browse, confess, core
+from handlers import anon, browse, confess, core
 
 # Each step of the project adds a module here.
-MODULES = (core, confess, browse)
+MODULES = (core, confess, browse, anon)
 
 COMMANDS = [
     ("start", "Main menu"),
@@ -19,6 +19,9 @@ COMMANDS = [
     ("search", "Search confessions"),
     ("mine", "Your confessions"),
     ("delete", "Delete one of your confessions"),
+    ("mylink", "Your anonymous message link"),
+    ("resetlink", "New link (old one stops working)"),
+    ("pause", "Pause or resume your inbox"),
     ("help", "All commands"),
     ("rules", "Rules"),
 ]
