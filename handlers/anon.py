@@ -171,9 +171,7 @@ async def inbox_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not db.mark_reported(m["id"]):
             return await query.answer("Already reported.", show_alert=True)
         await safe_send(context.bot, config.ADMIN_CHAT_ID,
-                        f"🚩 <b>Reported anonymous message</b> · m{m['id']}\n"
-                        f"👤 sender {logs.who(m['sender_id'])}\n"
-                        f"📥 reported by {logs.who(uid)}\n\n{quote(m['text'])}",
+                        f"🚩 <b>Reported anonymous message</b> · m{m['id']}\n\n{quote(m['text'])}",
                         reply_markup=kb.message_report(m["id"]))
         await logs.send(context.bot, "mod",
                         f"🚩 <b>Message report</b> m{m['id']}\nsender {logs.who(m['sender_id'])}\n"

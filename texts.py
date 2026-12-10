@@ -6,7 +6,7 @@ WELCOME = (
     "🤫 <b>Confess</b> — post anonymously to the Avalon channel\n"
     "🔗 <b>My link</b> — let anyone send you anonymous messages\n"
     "📖 <b>Read</b> — browse everyone's confessions\n\n"
-    "🔒 Other users never see who you are. Moderators can, so they can stop harassment."
+    "🔒 Nobody sees who you are — not other users, not moderators. Only the Avalon admin can, to stop harassment."
 )
 
 RULES = (
@@ -17,9 +17,8 @@ RULES = (
     "4️⃣  No phone numbers, addresses or other personal info\n"
     "5️⃣  No spam, ads or links\n\n"
     "Breaking a rule gets your post rejected or you banned.\n\n"
-    "🛡 <b>Privacy:</b> other users never see who you are. For safety, moderators can see "
-    "who sent each confession and anonymous message, and confessions and messages are "
-    "logged for them."
+    "🛡 <b>Privacy:</b> other users and moderators never see who you are. For safety, every "
+    "confession and anonymous message is logged, and the Avalon admin can see who sent it."
 )
 
 HELP = (
@@ -43,7 +42,7 @@ CONFESS_PROMPT = (
 ANON_PROMPT = (
     "✉️ <b>Anonymous message</b>\n\n"
     "Type your message below. The person will <b>not</b> see who you are.\n\n"
-    "<i>Be kind — they can block and report you, and moderators can see who sent it.</i>"
+    "<i>Be kind — they can block and report you, and the Avalon admin can see who sent it.</i>"
 )
 
 MYLINK = (

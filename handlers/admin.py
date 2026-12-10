@@ -1,6 +1,7 @@
 """Step 5: moderator tools — /stats, /ban, /unban, /whois and the 'Ban sender' button.
 
-Refer to people by what you see in the mod group and logs:
+The mod group never shows who anyone is; identities only appear in the log groups
+(owner only). Refer to people by what you see:
   c42  -> author of confession ID 42
   m17  -> sender of anonymous message m17
   123456789 -> a Telegram user ID (shown in the logs)
@@ -47,7 +48,8 @@ async def _set_ban(update: Update, context: ContextTypes.DEFAULT_TYPE, banned: b
         return await update.effective_message.reply_text("That's a moderator 🙂")
     db.set_ban(user_id, banned)
     action = "🔨 Banned" if banned else "✅ Unbanned"
-    await update.effective_message.reply_text(f"{action} {logs.who(user_id)}", parse_mode="HTML")
+    # reply in the chat without identity (mods may be here); full details go to the mod log
+    await update.effective_message.reply_text(f"{action} the person behind {context.args[0]}.")
     await logs.send(context.bot, "mod", f"{action} {logs.who(user_id)} (via {esc(context.args[0])})\n"
                                         f"by {logs.who_tg(update.effective_user)}")
 
@@ -61,8 +63,11 @@ async def unban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def whois_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Reveals identity, so it only works inside the log chats (owner only), never the mod group."""
     if not _is_admin(update):
         return
+    if update.effective_chat.id not in {c for c in config.LOG_TARGETS.values() if c}:
+        return await update.effective_message.reply_text("🔒 /whois only works in the log groups.")
     user_id = _resolve(context.args[0]) if context.args else None
     if user_id is None:
         return await update.effective_message.reply_text("Usage: /whois c42 or /whois m17")

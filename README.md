@@ -11,8 +11,9 @@ Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
    Anyone who opens it can message them anonymously. The owner can reply (both stay
    anonymous), block, or report each message, pause the inbox, or reset the link.
 
-Other users never see who anyone is. **Moderators can**, in the mod group and in the log
-chats, so they can deal with harassment. The bot's welcome text and /rules tell users this.
+Other users and moderators never see who anyone is: the mod group only shows text and IDs
+(`c42`, `m17`). **Only the owner** sees identities, in the private log groups, so harassment can be
+dealt with. `/whois` only works inside the log groups. The welcome text and /rules tell users this.
 
 **Moderator logs** — everything is logged to one private chat (`LOG_CHAT_ID`) or split by kind:
 

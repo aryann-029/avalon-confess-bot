@@ -76,7 +76,7 @@ async def confirm_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     cid = db.add_confession(user.id, text)
     msg = await safe_send(context.bot, config.ADMIN_CHAT_ID,
-                          f"🆕 <b>New confession</b> · ID {cid}\n👤 {logs.who_tg(user)}\n\n{quote(text)}",
+                          f"🆕 <b>New confession</b> · ID {cid}\n\n{quote(text)}",
                           reply_markup=kb.admin_review(cid))
     if msg:
         db.set_admin_msg(cid, msg.message_id)
@@ -178,7 +178,7 @@ async def report_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         header = f"🚩 <b>Confession #{c['public_no']} was reported</b>"
     if header:
         await safe_send(context.bot, config.ADMIN_CHAT_ID,
-                        f"{header}\n👤 author {logs.who(c['user_id'])}\n\n{quote(c['text'])}",
+                        f"{header}\n\n{quote(c['text'])}",
                         reply_markup=kb.report_review(c["id"]))
 
 
