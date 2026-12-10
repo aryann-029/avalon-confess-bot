@@ -1,13 +1,16 @@
 import html
 import logging
+import time
 
+from telegram import LinkPreviewOptions
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
+from telegram.error import BadRequest, TelegramError
 
 import config
 
 log = logging.getLogger(__name__)
 HTML = ParseMode.HTML
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 
 def esc(text: str) -> str:
@@ -19,8 +22,31 @@ def shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def quote(text: str, limit: int | None = None) -> str:
+    """User text inside a blockquote; long text collapses (tap to expand)."""
+    text = shorten(text, limit) if limit else (text or "")
+    tag = "blockquote expandable" if len(text) > 500 else "blockquote"
+    return f"<{tag}>{esc(text)}</blockquote>"
+
+
 def fmt_confession(no: int, text: str) -> str:
-    return f"🌙 <b>Confession #{no}</b>\n\n{esc(text)}"
+    return f"🌙 <b>Confession #{no}</b>\n\n{quote(text)}"
+
+
+def ago(ts: int) -> str:
+    diff = max(0, int(time.time()) - int(ts or 0))
+    if diff < 60:
+        return "just now"
+    if diff < 3600:
+        return f"{diff // 60}m ago"
+    if diff < 86400:
+        return f"{diff // 3600}h ago"
+    return f"{diff // 86400}d ago"
+
+
+def channel_url() -> str | None:
+    ch = config.CHANNEL_ID
+    return f"https://t.me/{ch[1:]}" if isinstance(ch, str) and ch.startswith("@") else None
 
 
 def post_url(channel_msg_id: int | None) -> str | None:
@@ -38,11 +64,29 @@ def post_url(channel_msg_id: int | None) -> str | None:
 async def safe_send(bot, chat_id, text, **kwargs):
     """Send a message; return None instead of crashing if the user blocked the bot etc."""
     kwargs.setdefault("parse_mode", HTML)
+    kwargs.setdefault("link_preview_options", NO_PREVIEW)
     try:
         return await bot.send_message(chat_id, text, **kwargs)
     except TelegramError as e:
         log.warning("Could not send to %s: %s", chat_id, e)
         return None
+
+
+async def respond(update, text: str, markup=None, **kwargs):
+    """Show a screen. From a button: edit that message in place (app-like navigation).
+    From a typed message or command: send a new message."""
+    kwargs.setdefault("parse_mode", HTML)
+    kwargs.setdefault("link_preview_options", NO_PREVIEW)
+    query = update.callback_query
+    if query and query.message:
+        try:
+            return await query.edit_message_text(text, reply_markup=markup, **kwargs)
+        except BadRequest as e:
+            if "not modified" in str(e).lower():
+                return None
+        except TelegramError:
+            pass
+    return await update.effective_message.reply_text(text, reply_markup=markup, **kwargs)
 
 
 async def remove_from_channel(bot, confession) -> None:
@@ -63,10 +107,9 @@ async def remove_from_channel(bot, confession) -> None:
 
 
 async def mark_done(query, note: str) -> None:
-    """Append a note to an admin message and remove its buttons."""
+    """Append a note to a moderator message and remove its buttons."""
     try:
-        await query.edit_message_text(
-            f"{query.message.text_html}\n\n<i>{note}</i>", parse_mode=HTML
-        )
+        await query.edit_message_text(f"{query.message.text_html}\n\n<i>{note}</i>",
+                                      parse_mode=HTML, link_preview_options=NO_PREVIEW)
     except TelegramError as e:
         log.warning("Could not edit admin message: %s", e)

@@ -24,6 +24,7 @@ COMMANDS = [
     ("pause", "Pause or resume your inbox"),
     ("help", "All commands"),
     ("rules", "Rules"),
+    ("cancel", "Cancel what you are doing"),
 ]
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)

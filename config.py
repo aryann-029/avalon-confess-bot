@@ -32,7 +32,20 @@ CHANNEL_ID = _chat_id(_required("CHANNEL_ID"))
 # On Railway, point this at a volume (e.g. /data/avalon.db) or the DB is wiped on every deploy
 DB_PATH = os.getenv("DB_PATH", "avalon.db")
 
-CONFESS_COOLDOWN = int(os.getenv("CONFESS_COOLDOWN_MIN", "10")) * 60   # seconds
+def _optional_chat(name: str):
+    value = os.getenv(name, "").strip()
+    return _chat_id(value) if value else None
+
+
+# Logs: set LOG_CHAT_ID to send every log to one group/channel, and optionally
+# override single kinds with LOG_CONFESSIONS_ID / LOG_INBOX_ID / LOG_MOD_ID / LOG_SYSTEM_ID.
+LOG_CHAT_ID = _optional_chat("LOG_CHAT_ID")
+LOG_TARGETS = {
+    kind: _optional_chat(f"LOG_{kind.upper()}_ID") or LOG_CHAT_ID
+    for kind in ("confessions", "inbox", "mod", "system")
+}
+
+CONFESS_COOLDOWN =int(os.getenv("CONFESS_COOLDOWN_MIN", "10")) * 60   # seconds
 ANON_PER_HOUR = int(os.getenv("ANON_PER_HOUR", "5"))                   # per sender, per person
 REPORT_THRESHOLD = int(os.getenv("REPORT_THRESHOLD", "5"))             # auto-remove after N reports
 

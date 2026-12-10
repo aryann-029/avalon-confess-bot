@@ -11,8 +11,20 @@ Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
    Anyone who opens it can message them anonymously. The owner can reply (both stay
    anonymous), block, or report each message, pause the inbox, or reset the link.
 
-Nobody's name is ever shown: not to other users, not to the people they message, not to
-moderators. Telegram IDs are stored only so users can manage their posts and abusers can be banned.
+Other users never see who anyone is. **Moderators can**, in the mod group and in the log
+chats, so they can deal with harassment. The bot's welcome text and /rules tell users this.
+
+**Moderator logs** — everything is logged to one private chat (`LOG_CHAT_ID`) or split by kind:
+
+| Variable | What goes there |
+|---|---|
+| `LOG_CONFESSIONS_ID` | every confession submitted (with author), deletions by authors |
+| `LOG_INBOX_ID` | every anonymous message and reply, with sender and recipient |
+| `LOG_MOD_ID` | approvals, rejections, removals, reports, bans |
+| `LOG_SYSTEM_ID` | new users, bot errors |
+
+Any of these left empty falls back to `LOG_CHAT_ID`. Leave them all empty to turn logging off.
+Add the bot to each log chat (as admin if it's a channel) and send `/id` there to get its ID.
 
 ## Project structure
 
@@ -22,7 +34,8 @@ config.py            settings from environment variables
 db.py                SQLite tables + all queries
 texts.py             all user-facing text (edit the bot's voice here)
 keyboards.py         all inline buttons
-utils.py             formatting + safe send/delete helpers
+utils.py             formatting, in-place screens, safe send/delete helpers
+logs.py              moderator log chats
 handlers/
   router.py          lets modules plug into the menu, /start links and text input
   core.py            step 1 – /start, menu, /help, /rules, /cancel, /id, ban gatekeeper
@@ -39,8 +52,9 @@ The git history has one commit per step, so you can read the project in the orde
 | Users | | Moderators (in the admin group or DM) | |
 |---|---|---|---|
 | `/start` | menu | `/stats` | numbers |
+| | | `/whois c42` / `m17` | who wrote it |
 | `/confess` | new confession | `/ban c42` | ban author of confession ID 42 |
-| `/random` `/latest` | read | `/ban m17` | ban sender of reported message m17 |
+| `/random` `/latest` | read | `/ban m17` | ban sender of message m17 (or `/ban <user id>`) |
 | `/search word` | search | `/unban c42` | undo |
 | `/mine` `/delete` | your posts | `/id` | show chat/user ID (setup) |
 | `/mylink` `/resetlink` `/pause` | inbox | | |
@@ -84,4 +98,4 @@ Telegram returns a `Conflict` error.
 - Rules ban naming real people, harassment, explicit content and personal info.
 - Every confession is reviewed before posting; channel posts can be reported.
 - Anonymous messages can be blocked (the sender isn't told) and reported to moderators.
-- Rate limits: one confession per 10 min, 5 anonymous messages per hour to the same person.
+- Rate limits: one confession per 10 min, 20 anonymous messages per hour to the same person.

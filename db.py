@@ -12,7 +12,10 @@ CREATE TABLE IF NOT EXISTS users (
     user_id      INTEGER PRIMARY KEY,
     joined_at    INTEGER NOT NULL,
     banned       INTEGER NOT NULL DEFAULT 0,
-    inbox_paused INTEGER NOT NULL DEFAULT 0
+    inbox_paused INTEGER NOT NULL DEFAULT 0,
+    username     TEXT,                      -- shown to moderators only
+    name         TEXT,
+    last_seen    INTEGER
 );
 
 -- status: pending -> approved | rejected ; approved -> removed | deleted ; pending -> deleted
@@ -77,7 +80,16 @@ def init() -> None:
     _conn.row_factory = sqlite3.Row
     _conn.execute("PRAGMA journal_mode=WAL")
     _conn.executescript(SCHEMA)
+    _migrate()
     _conn.commit()
+
+
+def _migrate() -> None:
+    """Add columns that newer versions need to a database created by an older version."""
+    have = {row["name"] for row in _conn.execute("PRAGMA table_info(users)")}
+    for column, kind in (("username", "TEXT"), ("name", "TEXT"), ("last_seen", "INTEGER")):
+        if column not in have:
+            _conn.execute(f"ALTER TABLE users ADD COLUMN {column} {kind}")
 
 
 def now() -> int:
@@ -103,8 +115,32 @@ def _all(sql, params=()):
 
 # ---------------------------------------------------------------- users
 
-def add_user(user_id: int) -> None:
-    _run("INSERT OR IGNORE INTO users(user_id, joined_at) VALUES (?, ?)", (user_id, now()))
+def add_user(user_id: int, username: str | None = None, name: str | None = None) -> bool:
+    """Register a user (and refresh their name). Returns True the first time we see them."""
+    with _lock:
+        cur = _conn.execute("INSERT OR IGNORE INTO users(user_id, joined_at) VALUES (?, ?)",
+                            (user_id, now()))
+        is_new = cur.rowcount > 0
+        if name is not None:
+            _conn.execute("UPDATE users SET username = ?, name = ?, last_seen = ? WHERE user_id = ?",
+                          (username, name, now(), user_id))
+        _conn.commit()
+        return is_new
+
+
+def get_user(user_id: int):
+    return _one("SELECT * FROM users WHERE user_id = ?", (user_id,))
+
+
+def user_counts(user_id: int) -> dict:
+    return {
+        "confessions": _one("SELECT COUNT(*) FROM confessions WHERE user_id = ? AND status != 'deleted'",
+                            (user_id,))[0],
+        "posted": _one("SELECT COUNT(*) FROM confessions WHERE user_id = ? AND status = 'approved'",
+                       (user_id,))[0],
+        "received": _one("SELECT COUNT(*) FROM messages WHERE recipient_id = ? AND reply_to IS NULL",
+                         (user_id,))[0],
+    }
 
 
 def is_banned(user_id: int) -> bool:
@@ -188,6 +224,16 @@ def set_status(cid: int, status: str, only_from: tuple[str, ...] | None = None) 
     return cur.rowcount > 0
 
 
+def approved_count() -> int:
+    return _one("SELECT COUNT(*) FROM confessions WHERE status = 'approved'")[0]
+
+
+def approved_at(offset: int):
+    """Approved confession number `offset` counting from the newest (0 = newest)."""
+    return _one("SELECT * FROM confessions WHERE status = 'approved' "
+                "ORDER BY public_no DESC LIMIT 1 OFFSET ?", (offset,))
+
+
 def random_approved():
     return _one("SELECT * FROM confessions WHERE status = 'approved' ORDER BY RANDOM() LIMIT 1")
 
@@ -199,7 +245,7 @@ def latest(limit: int = 5):
     )
 
 
-def search(query: str, limit: int = 5):
+def search(query: str, limit: int = 8):
     q = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return _all(
         "SELECT * FROM confessions WHERE status = 'approved' AND text LIKE ? ESCAPE '\\' "

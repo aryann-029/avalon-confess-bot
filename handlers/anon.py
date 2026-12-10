@@ -1,37 +1,31 @@
 """Step 4: personal anonymous links (/mylink). Anyone who opens t.me/<bot>?start=<code>
 can message the link owner anonymously; the owner can reply, block or report."""
-from telegram import LinkPreviewOptions, Update
+from telegram import Update
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, filters
 
 import config
 import db
 import keyboards as kb
+import logs
 import texts
 from handlers import router
-from utils import HTML, esc, safe_send, shorten
-
-NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+from utils import esc, quote, respond, safe_send, shorten
 
 
 def _link(context, code: str) -> str:
     return f"https://t.me/{context.bot.username}?start={code}"
 
 
-def _mylink_text(context, user_id: int) -> tuple[str, object]:
-    link = _link(context, db.get_or_create_link(user_id))
-    paused = db.is_paused(user_id)
-    text = texts.MYLINK.format(link=esc(link),
-                               status="⏸ paused" if paused else "🟢 receiving messages")
-    return text, kb.mylink(link, paused)
-
-
 # ---------------------------------------------------------------- link owner
 
 @router.on_menu("mylink")
 async def mylink_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text, markup = _mylink_text(context, update.effective_user.id)
-    await update.effective_message.reply_text(text, parse_mode=HTML, reply_markup=markup,
-                                              link_preview_options=NO_PREVIEW)
+    uid = update.effective_user.id
+    link = _link(context, db.get_or_create_link(uid))
+    paused = db.is_paused(uid)
+    text = texts.MYLINK.format(link=esc(link), received=db.user_counts(uid)["received"],
+                               status="⏸ paused" if paused else "🟢 open")
+    await respond(update, text, kb.mylink(link, paused))
 
 
 async def resetlink_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -42,11 +36,8 @@ async def resetlink_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def pause_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
-    paused = not db.is_paused(uid)
-    db.set_paused(uid, paused)
-    await update.effective_message.reply_text(
-        "⏸ Inbox paused — nobody can message you through your link." if paused
-        else "▶️ Inbox resumed — you're receiving messages again.")
+    db.set_paused(uid, not db.is_paused(uid))
+    await mylink_cmd(update, context)
 
 
 async def inbox_settings_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -55,36 +46,32 @@ async def inbox_settings_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if query.data == "inbox:toggle":
         paused = not db.is_paused(uid)
         db.set_paused(uid, paused)
-        await query.answer("⏸ Inbox paused" if paused else "▶️ Inbox resumed")
+        await query.answer("⏸ Inbox paused" if paused else "▶️ Inbox open again")
     else:  # inbox:reset
         db.reset_link(uid)
         await query.answer("🔄 New link created — the old one no longer works.", show_alert=True)
-    text, markup = _mylink_text(context, uid)
-    await query.edit_message_text(text, parse_mode=HTML, reply_markup=markup,
-                                  link_preview_options=NO_PREVIEW)
+    await mylink_cmd(update, context)
 
 
 # ---------------------------------------------------------------- sender opens a link
 
 @router.on_deep_link
 async def open_link(update: Update, context: ContextTypes.DEFAULT_TYPE, code: str):
-    msg = update.effective_message
     owner = db.link_owner(code)
     if owner is None:
-        return await msg.reply_text("😕 This link is invalid or was reset.",
-                                    reply_markup=kb.main_menu())
+        return await respond(update, "😕 <b>This link doesn't work</b>\n\nIt's invalid or was reset.",
+                             kb.home())
     if owner == update.effective_user.id:
-        return await msg.reply_text("😄 That's your own link! Share it so others can message you.")
+        return await respond(update, "😄 <b>That's your own link!</b>\n\nShare it so others can "
+                                     "message you.", kb.after_send(None))
     await _start_writing(update, context, owner)
 
 
 async def _start_writing(update, context, owner: int):
     if db.is_paused(owner):
-        return await update.effective_message.reply_text(
-            "⏸ This person isn't receiving messages right now.")
+        return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
     router.set_state(context, "anon", owner)
-    await update.effective_message.reply_text(texts.ANON_PROMPT, parse_mode=HTML,
-                                              reply_markup=kb.cancel())
+    await respond(update, texts.ANON_PROMPT, kb.cancel())
 
 
 async def again_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -119,28 +106,37 @@ async def _deliver(update, context, text: str, recipient: int, reply_to):
             reply_markup=kb.cancel())
     if db.count_recent_messages(uid, recipient, db.now() - 3600) >= config.ANON_PER_HOUR:
         router.clear_state(context)
-        return await update.message.reply_text("⏳ Slow down — you've sent a lot. Try again later.")
+        return await respond(update, "⏳ <b>Slow down</b>\n\nYou've sent a lot of messages to this "
+                                     "person. Try again later.", kb.home())
     if reply_to is None and db.is_paused(recipient):
         router.clear_state(context)
-        return await update.message.reply_text("⏸ This person isn't receiving messages right now.")
+        return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
 
     router.clear_state(context)
     mid = db.add_message(uid, recipient, text, reply_to["id"] if reply_to else None)
+    blocked = db.is_blocked(recipient, uid)
 
-    # Blocked senders get the normal "sent" reply, but nothing is delivered.
-    if not db.is_blocked(recipient, uid):
+    status = "🚫 blocked — not delivered" if blocked else "delivered"
+    if not blocked:
         if reply_to:
-            header = f"💬 <b>New reply</b>\n<i>To: “{esc(shorten(reply_to['text'], 80))}”</i>\n\n"
+            header = f"💬 <b>New reply</b>\n<i>to: “{esc(shorten(reply_to['text'], 80))}”</i>\n\n"
         else:
             header = "📩 <b>New anonymous message</b>\n\n"
-        sent = await safe_send(context.bot, recipient, header + esc(text),
+        sent = await safe_send(context.bot, recipient, header + quote(text),
                                reply_markup=kb.inbox(mid))
         if not sent:
-            return await update.message.reply_text(
-                "😕 Couldn't deliver — they may have stopped the bot.")
+            status = "⚠️ failed — recipient stopped the bot"
 
-    await update.message.reply_text("✅ Sent anonymously!",
-                                    reply_markup=kb.after_send(None if reply_to else mid))
+    kind = "Reply" if reply_to else "Anonymous message"
+    await logs.send(context.bot, "inbox",
+                    f"📩 <b>{kind}</b> · m{mid} · {status}\n"
+                    f"from {logs.who(uid)}\nto {logs.who(recipient)}\n\n{quote(text)}")
+
+    if status.startswith("⚠️"):
+        return await respond(update, "😕 Couldn't deliver — they may have stopped the bot.",
+                             kb.home())
+    # Blocked senders see the normal confirmation, so they don't know they're blocked.
+    await respond(update, "✅ <b>Sent anonymously!</b>", kb.after_send(None if reply_to else mid))
 
 
 # ---------------------------------------------------------------- buttons under a received message
@@ -157,8 +153,8 @@ async def inbox_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if action == "reply":
         router.set_state(context, "reply", m["id"])
         await query.answer()
-        await query.message.reply_text("✍️ Write your reply — it stays anonymous.",
-                                       reply_markup=kb.cancel())
+        await query.message.reply_text("✍️ <b>Write your reply</b>\n\nIt stays anonymous.",
+                                       parse_mode="HTML", reply_markup=kb.cancel())
 
     elif action == "block":
         db.block(uid, m["sender_id"])
@@ -175,8 +171,13 @@ async def inbox_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not db.mark_reported(m["id"]):
             return await query.answer("Already reported.", show_alert=True)
         await safe_send(context.bot, config.ADMIN_CHAT_ID,
-                        f"🚩 <b>Reported anonymous message</b> (m{m['id']})\n\n{esc(m['text'])}",
+                        f"🚩 <b>Reported anonymous message</b> · m{m['id']}\n"
+                        f"👤 sender {logs.who(m['sender_id'])}\n"
+                        f"📥 reported by {logs.who(uid)}\n\n{quote(m['text'])}",
                         reply_markup=kb.message_report(m["id"]))
+        await logs.send(context.bot, "mod",
+                        f"🚩 <b>Message report</b> m{m['id']}\nsender {logs.who(m['sender_id'])}\n"
+                        f"by {logs.who(uid)}")
         await query.answer("🚩 Reported to the moderators. You can also block them.",
                            show_alert=True)
 

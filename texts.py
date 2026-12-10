@@ -1,59 +1,56 @@
 """All user-facing text in one place, so it's easy to edit the bot's voice."""
 
 WELCOME = (
-    "🌙 <b>Welcome to Avalon</b>\n"
-    "Say what you can't say out loud.\n\n"
-    "🤫 <b>Confess</b> — post anonymously to the Avalon channel (after a quick review)\n"
-    "🔗 <b>My link</b> — get a secret link; anyone who opens it can message you anonymously\n\n"
-    "🔒 Your name is never shown to anyone — not other users, not the people you message, "
-    "not the moderators. The bot keeps your Telegram ID only so you can manage your posts "
-    "and so abusers can be banned."
+    "🌙 <b>Avalon</b>\n"
+    "<i>Say what you can't say out loud.</i>\n\n"
+    "🤫 <b>Confess</b> — post anonymously to the Avalon channel\n"
+    "🔗 <b>My link</b> — let anyone send you anonymous messages\n"
+    "📖 <b>Read</b> — browse everyone's confessions\n\n"
+    "🔒 Other users never see who you are. Moderators can, so they can stop harassment."
 )
 
 RULES = (
     "📜 <b>Avalon rules</b>\n\n"
-    "1. No names, usernames, photos or details that identify real people.\n"
-    "2. No harassment, bullying, threats or hate.\n"
-    "3. No explicit sexual content.\n"
-    "4. No phone numbers, addresses or other personal info.\n"
-    "5. No spam, ads or links.\n\n"
-    "Breaking the rules gets your post rejected or you banned. "
-    "Reported messages are shown to the moderators."
+    "1️⃣  No names, usernames, photos or details that identify real people\n"
+    "2️⃣  No harassment, bullying, threats or hate\n"
+    "3️⃣  No explicit sexual content\n"
+    "4️⃣  No phone numbers, addresses or other personal info\n"
+    "5️⃣  No spam, ads or links\n\n"
+    "Breaking a rule gets your post rejected or you banned.\n\n"
+    "🛡 <b>Privacy:</b> other users never see who you are. For safety, moderators can see "
+    "who sent each confession and anonymous message, and confessions and messages are "
+    "logged for them."
 )
 
 HELP = (
-    "❓ <b>Commands</b>\n\n"
-    "<b>Confessions</b>\n"
-    "/confess — post an anonymous confession\n"
-    "/random — a random confession\n"
-    "/latest — newest confessions\n"
-    "/search <i>word</i> — search confessions\n"
-    "/mine — your confessions\n"
-    "/delete — delete one of your confessions\n\n"
-    "<b>Anonymous inbox</b>\n"
-    "/mylink — your anonymous message link\n"
-    "/resetlink — new link (old one stops working)\n"
-    "/pause — pause or resume your inbox\n\n"
-    "/rules — rules\n"
-    "/cancel — cancel what you're doing"
+    "❓ <b>How Avalon works</b>\n\n"
+    "<b>🤫 Confessions</b>\n"
+    "Write a confession → a moderator reviews it → it's posted anonymously in the channel.\n"
+    "/confess · /latest · /random · /search · /mine · /delete\n\n"
+    "<b>🔗 Anonymous inbox</b>\n"
+    "Share your link. Anyone who opens it can message you without you seeing who they are. "
+    "Reply, block or report any message.\n"
+    "/mylink · /resetlink · /pause\n\n"
+    "/rules · /cancel"
 )
 
 CONFESS_PROMPT = (
-    "🤫 <b>Write your confession</b>\n\n"
-    "Send it as one message ({min}–{max} characters).\n"
-    "Don't name or identify real people — it'll be rejected."
+    "🤫 <b>New confession</b>\n\n"
+    "Type it below as one message ({min}–{max} characters).\n\n"
+    "💡 <i>Tips: no real names or details that identify someone — those get rejected.</i>"
 )
 
 ANON_PROMPT = (
-    "✉️ <b>Send an anonymous message</b>\n\n"
-    "Type your message below. They will <b>not</b> see who you are.\n"
-    "Be kind — they can block and report you."
+    "✉️ <b>Anonymous message</b>\n\n"
+    "Type your message below. The person will <b>not</b> see who you are.\n\n"
+    "<i>Be kind — they can block and report you, and moderators can see who sent it.</i>"
 )
 
 MYLINK = (
     "🔗 <b>Your anonymous link</b>\n\n"
-    "{link}\n\n"
-    "Share it on your story, bio or in groups. Anyone who opens it can send you a message "
-    "without you seeing who they are. You can reply, block or report each message.\n\n"
+    "<code>{link}</code>\n\n"
+    "Share it on your story, bio or in groups. Anyone who opens it can message you, "
+    "and you'll never see who they are.\n\n"
+    "📬 Messages received: <b>{received}</b>\n"
     "Inbox: {status}"
 )
