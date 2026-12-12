@@ -22,27 +22,30 @@ Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
    Anyone who opens it can message them anonymously. The owner can reply (both stay
    anonymous), block, or report each message, pause the inbox, or reset the link.
 
-**Privacy:** nobody using the bot — other users, moderators, or anyone reading the logs — is
-shown who wrote a confession or sent a message.
-- The bot stores only Telegram **user IDs** (needed for delivery, replies, /mine, blocks and bans).
-  Names and usernames are not stored; older databases are wiped of them on startup.
-- The mod group shows text with IDs like `c42` / `m17`. Logs show an anonymous code like
-  `u-3f9a2c1b` (keyed hash of the user ID), so repeat abusers can be spotted and banned with
-  `/ban u-3f9a2c1b` without anyone seeing who they are. There is no `/whois`.
-- Inbox Logs hold metadata only (message number, type, status), never text or media.
-  Moderators see a private message or photo only when its recipient reports it.
-- `/privacy` tells users exactly what's kept. **If you change what's stored or shown, update
-  `texts.PRIVACY` / `texts.PRIVACY_DETAILS` so the bot never claims more than it does.**
-- Whoever runs the server can still read the database (user IDs, confessions, messages).
+**Access levels**
 
-**Moderator logs** — everything is logged to one private chat (`LOG_CHAT_ID`) or split by kind:
+| Who | Sees |
+|---|---|
+| **Owner** (`OWNER_ID`) | Everything, in 4 private log groups: who sent every message (name, @username, ID), recipient, conversation ID, full text, the actual photos/videos, consent, /link, blocks, reports, moderation. Owner-only commands: `/whois`, `/convo`, `/checklogs`, `/logqueue` (answer only in your DM with the bot or inside the log groups). |
+| **Moderators** (`MOD_IDS`) | Mod group only: confession text with IDs like `c42`/`m17`, approve/reject/ban. Never identities; never private chats (unless the owner sets `MODS_SEE_REPORTED_MESSAGES=true`, and even then without identities). |
+| **Users** | Never anyone else's identity (unless that person chooses `/link`). |
+
+Users are told this in `/privacy` (identity hidden from users and moderators; the owner can see
+who sent what and review content). **If you change what's stored or shown, update
+`texts.PRIVACY` / `texts.PRIVACY_DETAILS`** so the bot never claims more than it does.
+
+**Owner logs** (one group per kind; only meaningful activity, never /start, menus or browsing):
 
 | Variable | What goes there |
 |---|---|
-| `LOG_CONFESSIONS_ID` | every confession submitted (with the author's anonymous code), deletions |
-| `LOG_INBOX_ID` | anonymous-chat activity: message numbers, type, status (no content, no identities) |
-| `LOG_MOD_ID` | approvals, rejections, removals, reports, bans |
-| `LOG_SYSTEM_ID` | new-user count, bot errors |
+| `LOG_CONFESSIONS_ID` | confession submissions (author identity + text), deletions |
+| `LOG_INBOX_ID` | every anonymous message/reply with sender, recipient, conversation ID, time and full text; the actual photos/videos; media consent requested/accepted/declined/withdrawn; /link shares; blocks; unsends |
+| `LOG_MOD_ID` | moderation actions and reports (with identities and the reported content/media) |
+| `LOG_SYSTEM_ID` | errors, log-delivery problems |
+
+Logs go through an outbox table first and are retried (with back-off, honouring Telegram
+flood limits) until delivered, so nothing is silently lost. Each log group must contain only
+you and the bot: the bot checks this at startup and with `/checklogs`.
 
 Any of these left empty falls back to `LOG_CHAT_ID`. Leave them all empty to turn logging off.
 Add the bot to each log chat (as admin if it's a channel) and send `/id` there to get its ID.
@@ -75,7 +78,7 @@ The git history has one commit per step, so you can read the project in the orde
 |---|---|---|---|
 | `/start` | menu | `/stats` | numbers |
 | `/confess` | new confession | `/ban c42` | ban author of confession ID 42 |
-| `/random` `/latest` | read | `/ban m17` | ban sender of message m17 (or `/ban u-3f9a2c1b`) |
+| `/random` `/latest` | read | `/ban m17` | ban sender of message m17 (owner can also use a user ID) |
 | `/search word` | search | `/unban c42` | undo |
 | `/mine` `/delete` | your posts | `/id` | show chat/user ID (setup) |
 | `/mylink` `/resetlink` `/pause` | inbox | | |
@@ -98,8 +101,8 @@ The git history has one commit per step, so you can read the project in the orde
 ```bash
 python tests/test_bot.py
 ```
-Runs the real handlers against a fake Telegram (no token or network needed): privacy and
-data-access checks, media consent, /link, and regression of the main flows.
+Runs the real handlers against a fake Telegram (no token or network needed): owner logging,
+access control, log reliability, media consent, /link, and regression of the main flows.
 
 ## Run locally
 

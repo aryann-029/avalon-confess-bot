@@ -110,7 +110,8 @@ async def confirm_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         log.error("Could not deliver confession %s to admin chat — check ADMIN_CHAT_ID", cid)
     await logs.send(context.bot, "confessions",
-                    f"📝 <b>Confession submitted</b> · ID {cid}{tag}\n✍️ {logs.ref_html(user.id)}\n\n{quote(text)}")
+                    f"📝 <b>Confession submitted</b> · ID {cid}{tag}\n🕒 {logs.stamp()}\n"
+                    f"✍️ {logs.who(user.id)}\n\n{quote(text)}")
     await query.answer("Submitted!")
     await respond(update,
                   f"✅ <b>Submitted!</b>\n\nA moderator will review it soon — I'll message you "
@@ -130,7 +131,7 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not c:
         return await query.answer("Confession not found.", show_alert=True)
     who = esc(query.from_user.first_name)
-    mod = f"mod {who}"
+    mod = f"mod {logs.who(query.from_user.id)}"
     label = f"ID {c['id']}" + (f" (#{c['public_no']})" if c["public_no"] else "")
 
     if action == "ok":
@@ -147,7 +148,8 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return await query.answer(f"Couldn't post to the channel: {e}", show_alert=True)
         db.set_channel_msg(c["id"], post.message_id)
         await mark_done(query, f"✅ Approved by {who} → #{no}")
-        await logs.send(context.bot, "mod", f"✅ <b>Approved</b> ID {c['id']} → #{no}\nby {mod}")
+        await logs.send(context.bot, "mod", f"✅ <b>Approved</b> ID {c['id']} → #{no}\n"
+                                            f"author {logs.who(c['user_id'])}\nby {mod}")
         await safe_send(context.bot, c["user_id"],
                         f"🎉 <b>Your confession is live!</b>\n\nIt was posted as <b>#{no}</b>.",
                         reply_markup=kb.view_post(post_url(post.message_id)))
@@ -156,7 +158,8 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not db.set_status(c["id"], "rejected", only_from=("pending",)):
             return await query.answer(f"Already {c['status']}.", show_alert=True)
         await mark_done(query, f"❌ Rejected by {who}")
-        await logs.send(context.bot, "mod", f"❌ <b>Rejected</b> {label}\nby {mod}")
+        await logs.send(context.bot, "mod", f"❌ <b>Rejected</b> {label}\n"
+                                            f"author {logs.who(c['user_id'])}\nby {mod}")
         await safe_send(context.bot, c["user_id"],
                         "😕 <b>Your confession wasn't approved.</b>\n\nIt may have broken the /rules.")
 
@@ -165,7 +168,7 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.set_status(c["id"], "rejected", only_from=("pending",))
         await mark_done(query, f"🔨 Rejected and author banned by {who}")
         await logs.send(context.bot, "mod", f"🔨 <b>Banned</b> author of {label}: "
-                                            f"{logs.ref_html(c['user_id'])}\nby {mod}")
+                                            f"{logs.who(c['user_id'])}\nby {mod}")
 
     elif action in ("rm", "rmban"):
         if c["status"] == "approved":
@@ -176,7 +179,7 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db.set_ban(c["user_id"], True)
             note += " and author banned"
         await mark_done(query, f"{note} by {who}")
-        await logs.send(context.bot, "mod", f"{note}: {label}, author {logs.ref_html(c['user_id'])}\nby {mod}")
+        await logs.send(context.bot, "mod", f"{note}: {label}, author {logs.who(c['user_id'])}\nby {mod}")
 
     await query.answer()
 
@@ -207,7 +210,8 @@ async def report_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await safe_send(context.bot, config.ADMIN_CHAT_ID, f"{header}\n\n{quote(c['text'])}",
                     reply_markup=kb.report_review(c["id"]))
     await logs.send(context.bot, "mod",
-                    f"{header}\nauthor {logs.ref_html(c['user_id'])}")
+                    f"{header}\n🕒 {logs.stamp()}\nauthor {logs.who(c['user_id'])}\n"
+                    f"latest reporter {logs.who(query.from_user.id)}")
 
 
 def register(app):

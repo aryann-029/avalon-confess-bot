@@ -21,7 +21,23 @@ def _chat_id(value: str):
 BOT_TOKEN = _required("BOT_TOKEN")
 
 # Telegram user IDs of moderators, comma separated: "123,456"
-ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x}
+def _ids(name: str) -> set[int]:
+    return {int(x) for x in os.getenv(name, "").replace(" ", "").split(",") if x}
+
+
+# Access levels
+#   OWNER_ID  — the bot owner: full logs, identities, conversations, owner-only commands.
+#               If unset and ADMIN_IDS holds exactly one ID, that person is the owner.
+#   MOD_IDS / ADMIN_IDS — moderators: approve/reject/ban, never see identities or private chats.
+_admin_ids = _ids("ADMIN_IDS")
+OWNER_ID = int(os.getenv("OWNER_ID", "").strip() or 0) or (next(iter(_admin_ids)) if len(_admin_ids) == 1 else 0)
+ADMIN_IDS = _admin_ids | _ids("MOD_IDS") | ({OWNER_ID} if OWNER_ID else set())
+
+# Moderators only see the content of a reported PRIVATE message/photo if the owner allows it.
+MODS_SEE_REPORTED_MESSAGES = os.getenv("MODS_SEE_REPORTED_MESSAGES", "false").lower() in ("1", "true", "yes")
+
+# Timestamps in logs (minutes from UTC; 330 = India)
+LOG_TZ_OFFSET_MIN = int(os.getenv("LOG_TZ_OFFSET_MIN", "330"))
 
 # Private group where confessions wait for approval and reports arrive
 ADMIN_CHAT_ID = _chat_id(_required("ADMIN_CHAT_ID"))

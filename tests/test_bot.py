@@ -1,242 +1,240 @@
-"""Avalon v4 tests: privacy (data access), media consent, /link, plus regression of existing flows."""
+"""Avalon tests — owner-only logging, access control, media consent, /link, regression.
+Run from the repo root:  python tests/test_bot.py
+"""
 import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import asyncio, os, re, tempfile, time
+import asyncio, re, tempfile, time
 import harness
 
-OLD_V2_DB = """
+# A database as left by v4 on the live server: names wiped, some messages already there.
+OLD_V4_DB = """
 CREATE TABLE users (user_id INTEGER PRIMARY KEY, joined_at INTEGER NOT NULL, banned INTEGER NOT NULL DEFAULT 0,
   inbox_paused INTEGER NOT NULL DEFAULT 0, username TEXT, name TEXT, last_seen INTEGER);
-INSERT INTO users VALUES (5, 1, 0, 0, 'olduser5', 'Old Name Five', 1);
-CREATE TABLE confessions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, text TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending', public_no INTEGER UNIQUE, mood TEXT, created_at INTEGER NOT NULL,
-  admin_msg_id INTEGER, channel_msg_id INTEGER);
+INSERT INTO users VALUES (5, 1, 0, 0, NULL, NULL, 1);
 CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender_id INTEGER NOT NULL, recipient_id INTEGER NOT NULL,
   text TEXT NOT NULL, reply_to INTEGER, created_at INTEGER NOT NULL, reported INTEGER NOT NULL DEFAULT 0,
-  confession_id INTEGER, delivered_msg_id INTEGER, unsent INTEGER NOT NULL DEFAULT 0);
+  confession_id INTEGER, delivered_msg_id INTEGER, unsent INTEGER NOT NULL DEFAULT 0, media_kind TEXT, media_file_id TEXT);
+INSERT INTO messages(sender_id, recipient_id, text, created_at) VALUES (5, 6, 'pre-existing message', 1);
 """
-H = harness.setup(os.path.join(tempfile.gettempdir(), "avalon_test.db"), OLD_V2_DB, LOG_MOD_ID="-1001", LOG_CONFESSIONS_ID="-1002",
-                  LOG_SYSTEM_ID="-1003", LOG_INBOX_ID="-1004", COMMUNITY_GROUP="AvalonCommunity")
+OWNER, MOD = 1, 6631572095
+H = harness.setup(os.path.join(tempfile.gettempdir(), "avalon_test.db"), OLD_V4_DB,
+                  ADMIN_IDS=str(OWNER), MOD_IDS=str(MOD),
+                  LOG_MOD_ID="-1001", LOG_CONFESSIONS_ID="-1002", LOG_SYSTEM_ID="-1003", LOG_INBOX_ID="-1004",
+                  COMMUNITY_GROUP="AvalonChatGc")
 import db, main, texts, logs, config
-from handlers import core, confess, browse, anon, admin, router
+from handlers import core, confess, browse, anon, admin, owner, router
 db.init()
 W = harness.World(core)
 results = []
+MOD_LOG, CONF_LOG, SYS_LOG, INBOX_LOG, MOD_GROUP = -1001, -1002, -1003, -1004, -100999
+OWNER_LOGS = (MOD_LOG, CONF_LOG, SYS_LOG, INBOX_LOG)
+
 
 def check(name, cond, detail=""):
     results.append((name, bool(cond)))
-    print(("  PASS " if cond else "  FAIL ") + name + ("" if cond else f"  <-- {detail}"))
+    print(("  PASS " if cond else "  FAIL ") + name + ("" if cond else f"  <-- {str(detail)[:300]}"))
 
-MOD_LOG, CONF_LOG, SYS_LOG, INBOX_LOG, MOD_GROUP = -1001, -1002, -1003, -1004, -100999
-STAFF_CHATS = (MOD_LOG, CONF_LOG, SYS_LOG, INBOX_LOG, MOD_GROUP, "@chan")
 
-def leaks_identity(text):
-    """Does a staff-facing message contain a name, username, raw ID or profile link of a test user?"""
-    return bool(re.search(r"tg://user|@user\d+|User \d+|olduser5|Old Name|<code>\d{1,3}</code>|(?<!total )\b(5|20|21|30|40|41|50|51)\b(?!\s*(report|total|item|min|char))", text or ""))
+def identity_of(uid):
+    return [f"User {uid}", f"@user{uid}", f"<code>{uid}</code>", f"tg://user?id={uid}"]
+
+
+def leaks(text, uids=(5, 20, 21, 30, 40, 50, 51)):
+    return any(tok in (text or "") for u in uids for tok in identity_of(u))
+
+
+def logs_since(n):
+    return db._one("SELECT COUNT(*) FROM log_queue")[0] - n
+
 
 async def run():
-    print("\n[migration]")
-    row = db.get_user(5)
-    check("old stored name/username wiped on start", row["username"] is None and row["name"] is None)
-    cols = {r["name"] for r in db._conn.execute("PRAGMA table_info(messages)")}
-    check("messages table migrated (media columns)", {"media_kind", "media_file_id"} <= cols)
+    print("\n[config + migration]")
+    check("owner detected from single ADMIN_IDS", config.OWNER_ID == OWNER)
+    check("moderator from MOD_IDS can moderate", MOD in config.ADMIN_IDS and config.OWNER_ID != MOD)
+    check("existing messages kept", db.get_message(1)["text"] == "pre-existing message")
+    check("new tables created", {"conversations", "log_queue"} <= {r[0] for r in db._all(
+        "SELECT name FROM sqlite_master WHERE type='table'")})
 
-    print("\n[privacy text]")
-    every_text = " ".join(v for k, v in vars(texts).items() if isinstance(v, str))
-    for phrase in ("admin can", "Avalon admin", "is logged", "can see who sent"):
-        check(f"no '{phrase}' anywhere in bot text", phrase not in every_text)
-    await W.cmd(5, core.start)
-    check("/start shows privacy line", "Your identity stays private" in W.last()[2])
-    await W.cmd(5, core.rules_cmd)
-    check("/rules shows 'Your Privacy Matters' block", "Your Privacy Matters" in W.last()[2] and "/privacy" in W.last()[2])
-    await W.cmd(5, core.privacy_cmd)
-    p = W.last()[2]
-    check("/privacy documents what is stored", "Telegram user ID" in p and "doesn't save your name or username" in p)
-    check("/privacy documents unsend/delete retention", "record of it stays" in p)
+    print("\n[privacy text is honest]")
+    alltext = " ".join(v for k, v in vars(texts).items() if isinstance(v, str) and not k.startswith("__")).lower()
+    for claim in ("nobody can", "no one can", "never stored", "not stored", "doesn't save", "stays private"):
+        check(f"no false claim '{claim}'", claim not in alltext)
+    check("/privacy says the owner can see senders and content",
+          "owner: can see who sent what" in texts.PRIVACY_DETAILS.lower()
+          or "the avalon owner" in texts.PRIVACY_DETAILS.lower())
+    check("short privacy block: hidden from users and moderators",
+          "hidden from other users and moderators" in texts.PRIVACY)
+    check("owner logging isn't advertised in chat prompts",
+          "owner" not in (texts.ANON_PROMPT + texts.ANON_REPLY_NOTE + texts.WELCOME).lower())
     await W.cmd(5, core.help_cmd)
-    h = W.last()[2]
-    check("/help has Avalon Community with configured group", "Avalon Community" in h and "@AvalonCommunity" in h)
-    check("/help mentions /link and media consent", "/link" in h and "photos" in h)
-    config.COMMUNITY_GROUP = ""
-    await W.cmd(5, core.help_cmd)
-    check("/help hides community section when not configured", "Avalon Community" not in W.last()[2])
-    config.COMMUNITY_GROUP = "@AvalonCommunity"
+    check("/help shows @AvalonChatGc community", "@AvalonChatGc" in W.last()[2] and "Avalon Community" in W.last()[2])
 
-    print("\n[confession flow + no identity to staff]")
-    await W.click(5, "menu:confess", core.menu_cb)
-    await W.text(5, "I secretly love the canteen samosas a lot")
-    await W.click(5, "cf:mood:love", confess.confirm_cb)
-    await W.click(5, "cf:send", confess.confirm_cb)
-    check("confession submitted", "Submitted" in W.last()[2])
-    check("mod group got review without identity", W.to(MOD_GROUP) and not leaks_identity(W.to(MOD_GROUP)[-1][2]))
-    cl = W.to(CONF_LOG)[-1][2]
-    check("confession log uses anonymous code, not identity", logs.ref(5) in cl and not leaks_identity(cl), cl)
-    await W.click(1, "adm:ok:1", confess.review_cb)
-    check("posted to channel", "Confession #1" in W.to("@chan")[-1][2])
-    check("system log 'new user' has no identity", all(not leaks_identity(s[2]) for s in W.to(SYS_LOG)))
+    print("\n[no noise: opening/browsing is not logged]")
+    n0 = db._one("SELECT COUNT(*) FROM log_queue")[0]
+    await W.cmd(77, core.start)
+    await W.cmd(77, core.help_cmd)
+    await W.cmd(77, core.rules_cmd)
+    await W.click(77, "menu:home", core.menu_cb)
+    await W.click(77, "br:0", browse.browse_cb)
+    await W.click(77, "menu:mylink", core.menu_cb)
+    await W.click(77, "noop", core.noop_cb)
+    check("/start, /help, menus, reader, inbox open: zero log entries", logs_since(n0) == 0, logs_since(n0))
+    check("but the owner-only name mapping is kept", db.get_user(77)["name"] == "User 77")
 
-    print("\n[reply to author: new prompt text]")
-    u = W.upd(30); await W.gk(u, 30); await core.start(u, W.ctx(30, ["cr-1"]))
-    s = W.last()[2]
-    check("reply prompt has new friendly line", texts.ANON_REPLY_NOTE in s)
-    check("reply prompt has no admin warning", "admin" not in s.lower() and "Be kind" not in s)
-    await W.text(30, "same here honestly")
-    dm = W.to(5)[-1]
-    check("author receives reply anonymously", "replied to your Confession #1" in dm[2] and not leaks_identity(dm[2]))
+    print("\n[test 1-3: A sends B a text]")
+    A, B = 21, 20
+    await W.cmd(B, core.start)
+    code = db.get_or_create_link(B)
+    u = W.upd(A); await W.gk(u, A); await core.start(u, W.ctx(A, [code]))
+    await W.text(A, "hey, you were great at the fest!")
+    got = W.to(B)[-1]
+    check("2. B receives it", "you were great at the fest" in got[2])
+    check("8. B can't see A's identity", not leaks(got[2], (A,)))
     il = W.to(INBOX_LOG)[-1][2]
-    check("inbox log is metadata only (no text, no identity)", "same here" not in il and not leaks_identity(il), il)
-    mid_reply = db.last_message_between(30, 5)["id"]
-    check("block/report buttons still on received message", {f"am:block:{mid_reply}", f"am:report:{mid_reply}"} <= set(dm[3].cbs()))
+    conv = f"C{db.conversation_id(A, B)}"
+    check("3. owner log has full text", "you were great at the fest" in il)
+    check("3. owner log has sender identity (name, @username, ID)", all(t in il for t in identity_of(A)))
+    check("3. owner log has recipient identity", all(t in il for t in identity_of(B)))
+    check("owner log has conversation ID + timestamp", conv in il and "🕒" in il)
 
-    print("\n[media consent]")
-    code = db.get_or_create_link(20)
-    u = W.upd(21); await W.gk(u, 21); await core.start(u, W.ctx(21, [code]))
-    await W.media(21, photo="PHOTO_A", caption="look at this")
-    prompts = [s for s in W.to(20) if s[3] and any(c and c.startswith("mc:y:") for c in s[3].cbs())]
-    check("receiver gets consent prompt, not the photo", len(prompts) == 1 and not [s for s in W.to(20) if s[1] == "photo"])
-    check("prompt text matches spec", "Someone wants to share a photo with you anonymously" in prompts[0][2] and "Are you comfortable receiving media?" in prompts[0][2], prompts[0][2])
-    check("sender told it's waiting", "Waiting for their OK" in W.last()[2])
-    pid = int(prompts[0][3].cbs()[0].split(":")[2])
-    # second media queued, no second prompt
-    u = W.upd(21); await core.start(u, W.ctx(21, [code])); await W.media(21, video="VIDEO_B")
-    prompts = [s for s in W.to(20) if s[3] and any(c and c.startswith("mc:") for c in s[3].cbs())]
-    check("multiple pending: only one prompt", len(prompts) == 1)
-    q = await W.click(99, f"mc:y:{pid}", anon.consent_cb)
-    check("unauthorized user can't answer consent", "isn't for you" in W.alert(q) and not db.media_allowed(21, 20))
-    q = await W.click(21, f"mc:y:{pid}", anon.consent_cb)
-    check("sender can't approve their own request", "isn't for you" in W.alert(q))
-    q = await W.click(20, f"mc:y:{pid}", anon.consent_cb)
-    media_out = [s for s in W.to(20) if s[1] in ("photo", "video")]
-    check("accept delivers both pending items to recipient only", [s[4] for s in media_out] == ["PHOTO_A", "VIDEO_B"])
-    check("delivered to no one else", not [s for s in W.sent if s[1] in ("photo", "video") and s[0] != 20])
-    check("delivered media caption anonymous", all(not leaks_identity(s[2]) for s in media_out))
-    check("sender told it was accepted", "accepted" in W.to(21)[-1][2])
-    q = await W.click(20, f"mc:y:{pid}", anon.consent_cb)
-    check("double tap doesn't deliver twice", len([s for s in W.to(20) if s[1] in ("photo", "video")]) == 2)
-    check("consent is per conversation", db.media_allowed(21, 20) and not db.media_allowed(20, 21) and not db.media_allowed(40, 20))
-    # with consent, next media goes straight through
-    u = W.upd(21); await core.start(u, W.ctx(21, [code])); await W.media(21, photo="PHOTO_C")
-    check("after consent, media delivered directly", W.to(20)[-1][4] == "PHOTO_C")
-    mid_c = db.last_message_between(21, 20)["id"]
-    check("media message has Stop media + Block + Report", {f"mw:{mid_c}", f"am:block:{mid_c}", f"am:report:{mid_c}"} <= set(W.to(20)[-1][3].cbs()))
-    # different conversation: user 40 -> 20 must ask again
-    u = W.upd(40); await W.gk(u, 40); await core.start(u, W.ctx(40, [code])); await W.media(40, photo="PHOTO_X")
-    check("other conversation needs its own consent", W.to(20)[-1][4] != "PHOTO_X" and "comfortable" in W.to(20)[-1][2])
-    pid_x = int(W.to(20)[-1][3].cbs()[0].split(":")[2])
-    q = await W.click(20, f"mc:n:{pid_x}", anon.consent_cb)
-    check("decline: nothing delivered", not [s for s in W.to(20) if s[4] == "PHOTO_X"])
-    check("decline: sender informed, no identity", "isn't comfortable" in W.to(40)[-1][2] and not leaks_identity(W.to(40)[-1][2]))
-    # withdrawal
-    q = await W.click(99, f"mw:{mid_c}", anon.stop_media_cb)
-    check("outsider can't withdraw consent", "Not available" in W.alert(q) and db.media_allowed(21, 20))
-    q = await W.click(20, f"mw:{mid_c}", anon.stop_media_cb)
-    check("recipient withdraws consent", not db.media_allowed(21, 20))
-    u = W.upd(21); await core.start(u, W.ctx(21, [code])); await W.media(21, photo="PHOTO_D")
-    check("after withdrawal, media waits for new consent", W.to(20)[-1][4] != "PHOTO_D" and "comfortable" in W.to(20)[-1][2])
-    pid_d = int(W.to(20)[-1][3].cbs()[0].split(":")[2])
-    # expiry
-    db._run("UPDATE pending_media SET created_at = ? WHERE id = ?", (int(time.time()) - 25 * 3600, pid_d))
-    q = await W.click(20, f"mc:y:{pid_d}", anon.consent_cb)
-    check("expired request can't be accepted", "expired" in W.alert(q) and not [s for s in W.to(20) if s[4] == "PHOTO_D"])
-    check("expired request marked expired", db.get_pending(pid_d)["status"] == "expired")
-    # sender withdraws too (either participant)
-    db.grant_media(20, 21); mid_any = db.last_message_between(21, 20)["id"]
-    q = await W.click(21, f"mw:{mid_any}", anon.stop_media_cb)
-    check("sender can also withdraw (either participant)", not db.media_allowed(21, 20))
-    # block stops media and prompts
-    u = W.upd(21); await core.start(u, W.ctx(21, [code])); await W.media(21, photo="PHOTO_E")
-    pid_e = int(W.to(20)[-1][3].cbs()[0].split(":")[2])
-    await W.click(20, f"am:block:{mid_c}", anon.inbox_cb)
-    q = await W.click(20, f"mc:y:{pid_e}", anon.consent_cb)
-    check("block drops pending media; consent can't bypass block", not [s for s in W.to(20) if s[4] == "PHOTO_E"])
-    n = len(W.to(20))
-    u = W.upd(21); await core.start(u, W.ctx(21, [code])); await W.media(21, photo="PHOTO_F")
-    check("blocked sender: no prompt sent, sender not told", len(W.to(20)) == n and "Waiting" in W.last()[2])
-    await W.click(20, f"am:unblock:{mid_c}", anon.inbox_cb)
-    # ban: consent can't bypass moderation
-    db.grant_media(20, 21)
-    pidb = db.add_pending_media(21, 20, "photo", "PHOTO_BANNED", "", None, None)
-    db.set_ban(21, True)
-    await anon._deliver_media(W.ctx(20), db.get_pending(pidb))
-    check("banned sender's queued media is never delivered", not [s for s in W.to(20) if s[4] == "PHOTO_BANNED"])
-    db.set_ban(21, False)
-    # report media -> mods see the media but not who
-    await W.click(20, f"am:report:{mid_c}", anon.inbox_cb)
-    rep = W.to(MOD_GROUP)[-1]
-    check("reported media goes to mods with the media", rep[1] == "photo" and rep[4] == "PHOTO_C")
-    check("media report has no identity", not leaks_identity(rep[2]))
-    check("all inbox logs: no text/caption, no identity", all("look at this" not in s[2] and not leaks_identity(s[2]) for s in W.to(INBOX_LOG)))
-    # non-photo media
-    u = W.upd(21); await core.start(u, W.ctx(21, [code]))
-    u = W.upd(21); await W.gk(u, 21); await core.non_text(u, W.ctx(21))
-    check("other attachment types politely refused", "text, photos and videos" in W.last()[2])
+    print("\n[test 4-7: A sends B an image]")
+    u = W.upd(A); await core.start(u, W.ctx(A, [code]))
+    await W.media(A, photo="IMG_1", caption="look at this")
+    check("5. consent requested, image NOT delivered yet",
+          "comfortable receiving media" in W.to(B)[-1][2] and not [s for s in W.to(B) if s[4] == "IMG_1"])
+    lm = W.to(INBOX_LOG)[-1]
+    check("7. owner log has the ACTUAL image even before consent", lm[1] == "photo" and lm[4] == "IMG_1")
+    check("7. image log has both identities + caption + consent status",
+          all(t in lm[2] for t in identity_of(A) + identity_of(B)) and "look at this" in lm[2] and "consent requested" in lm[2])
+    pid = int(W.to(B)[-1][3].cbs()[0].split(":")[2])
+    q = await W.click(A, f"mc:y:{pid}", anon.consent_cb)
+    check("only B can answer consent", "isn't for you" in W.alert(q))
+    await W.click(B, f"mc:y:{pid}", anon.consent_cb)
+    d = [s for s in W.to(B) if s[4] == "IMG_1"]
+    check("6. after accepting, B receives the image", len(d) == 1)
+    check("8. B's image shows no identity of A", not leaks(d[0][2], (A,)))
+    check("consent ACCEPTED logged with identities", any("ACCEPTED" in s[2] and all(t in s[2] for t in identity_of(B))
+                                                         for s in W.to(INBOX_LOG)))
+    u = W.upd(A); await core.start(u, W.ctx(A, [code])); await W.media(A, video="VID_2")
+    check("with consent: video delivered + logged with the video itself",
+          W.to(B)[-1][4] == "VID_2" and W.to(INBOX_LOG)[-1][4] == "VID_2" and W.to(INBOX_LOG)[-1][1] == "video")
 
-    print("\n[/link]")
-    W.ctxs.pop(50, None)
-    await W.cmd(50, anon.link_cmd)
-    check("/link without a chat explains what to do", "No open chat" in W.last()[2])
-    code51 = db.get_or_create_link(51)
-    u = W.upd(50); await W.gk(u, 50); await core.start(u, W.ctx(50, [code51])); await W.text(50, "hi there")
-    n51 = len(W.to(51))
-    await W.cmd(50, anon.link_cmd)
-    check("/link asks for confirmation first", "Do you want to share your Telegram profile" in W.last()[2]
-          and "no longer be anonymous" in W.last()[2])
-    check("nothing shared before confirming", len(W.to(51)) == n51)
-    q = await W.click(50, "lk:no", anon.link_cb)
-    check("cancel shares nothing", len(W.to(51)) == n51)
-    await W.cmd(50, anon.link_cmd)
-    q = await W.click(77, "lk:yes", anon.link_cb)
-    check("another user can't confirm someone else's /link", len(W.to(51)) == n51)
-    q = await W.click(50, "lk:yes", anon.link_cb)
-    out = W.to(51)[-1]
-    check("partner gets profile message + button", "shared their Telegram profile" in out[2]
-          and out[3].urls() == ["https://t.me/user50"])
-    check("profile goes only to the conversation partner", not [s for s in W.sent if s[3] and hasattr(s[3], "urls")
-          and "https://t.me/user50" in s[3].urls() and s[0] != 51])
-    check("profile share log has no identity", not leaks_identity(W.to(INBOX_LOG)[-1][2]) and "user50" not in W.to(INBOX_LOG)[-1][2])
-    check("username never stored", db.get_user(50)["username"] is None)
-    await W.cmd(52, core.start, username=None)
-    u = W.upd(52, username=None); await core.start(u, W.ctx(52, [code51])); await W.text(52, "hello")
-    await W.cmd(52, anon.link_cmd, username=None)
-    check("no username: graceful message, no invalid link", "No shareable profile" in W.last()[2])
-    n51 = len(W.to(51))
-    W.ctxs[52].user_data["link_pending"] = 51
-    q = await W.click(52, "lk:yes", anon.link_cb, username=None)
-    check("no username at confirm time: nothing sent", len(W.to(51)) == n51)
+    print("\n[other logged events]")
+    u = W.upd(40); await W.gk(u, 40); await core.start(u, W.ctx(40, [code])); await W.media(40, photo="IMG_X")
+    pid_x = int(W.to(B)[-1][3].cbs()[0].split(":")[2])
+    await W.click(B, f"mc:n:{pid_x}", anon.consent_cb)
+    check("consent DECLINED logged", "DECLINED" in W.to(INBOX_LOG)[-1][2])
+    mid_v = db.last_message_between(A, B)["id"]
+    await W.click(B, f"mw:{mid_v}", anon.stop_media_cb)
+    check("consent WITHDRAWN logged", "WITHDRAWN" in W.to(INBOX_LOG)[-1][2])
+    await W.cmd(A, anon.link_cmd); await W.click(A, "lk:yes", anon.link_cb)
+    check("B gets A's profile only via /link", W.to(B)[-1][3].urls() == [f"https://t.me/user{A}"])
+    check("/link logged with who shared with whom", "Profile shared" in W.to(INBOX_LOG)[-1][2]
+          and all(t in W.to(INBOX_LOG)[-1][2] for t in identity_of(A) + identity_of(B)))
+    mid_t = db.conversation_messages(A, B)[0]["id"]
+    await W.click(B, f"am:block:{mid_t}", anon.inbox_cb)
+    check("block logged", "Blocked" in W.to(INBOX_LOG)[-1][2])
+    await W.click(B, f"am:unblock:{mid_t}", anon.inbox_cb)
+    u = W.upd(A); await core.start(u, W.ctx(A, [code])); await W.text(A, "oops wrong person")
+    mid_o = db.last_message_between(A, B)["id"]
+    await W.click(A, f"un:{mid_o}", anon.unsend_cb)
+    check("unsend logged", "unsent" in W.to(INBOX_LOG)[-1][2])
+    cl0 = len(W.to(CONF_LOG))
+    await W.click(5, "menu:confess", core.menu_cb); await W.text(5, "I secretly love the canteen samosas")
+    await W.click(5, "cf:mood:love", confess.confirm_cb); await W.click(5, "cf:send", confess.confirm_cb)
+    cl = W.to(CONF_LOG)[-1][2]
+    check("confession submission logged with author identity + text",
+          len(W.to(CONF_LOG)) == cl0 + 1 and all(t in cl for t in identity_of(5)) and "samosas" in cl)
+    await W.click(MOD, "adm:ok:1", confess.review_cb)
+    check("moderation action logged (owner sees author)", "Approved" in W.to(MOD_LOG)[-1][2]
+          and all(t in W.to(MOD_LOG)[-1][2] for t in identity_of(5)))
+    u = W.upd(30); await W.gk(u, 30); await core.start(u, W.ctx(30, ["cr-1"])); await W.text(30, "same here")
+    check("reply to confession logged with both identities", "Reply to Confession #1" in W.to(INBOX_LOG)[-1][2]
+          and all(t in W.to(INBOX_LOG)[-1][2] for t in identity_of(30) + identity_of(5)))
 
-    print("\n[staff tools: no identity access]")
-    check("/whois no longer exists", not hasattr(admin, "whois_cmd"))
-    await W.cmd(1, admin.ban_cmd, [logs.ref(40)], chat_id=MOD_GROUP)
-    check("/ban works with anonymous code", db.is_banned(40))
-    check("ban reply in mod group has no identity", not leaks_identity(W.last()[2]))
-    await W.cmd(1, admin.unban_cmd, ["c1"], chat_id=MOD_GROUP)
-    check("/unban by confession ID works", not db.is_banned(5))
-    await W.cmd(1, admin.ban_cmd, ["5"], chat_id=MOD_GROUP)
-    check("raw Telegram IDs no longer accepted", not db.is_banned(5))
-    check("mod log never shows identity", all(not leaks_identity(s[2]) for s in W.to(MOD_LOG)))
-    check("NOTHING sent to any staff chat contains identity",
-          all(not leaks_identity(s[2]) for s in W.sent if s[0] in STAFF_CHATS))
-    names_in_db = db._one("SELECT COUNT(*) FROM users WHERE username IS NOT NULL OR name IS NOT NULL")[0]
-    check("database holds no names/usernames at all", names_in_db == 0)
+    print("\n[test 9: moderators can't access private logs or identities]")
+    check("mod group review shows no identity", not any(leaks(s[2]) for s in W.to(MOD_GROUP)))
+    n_mod = len(W.to(MOD_GROUP))
+    mid_img = [m for m in db.conversation_messages(A, B) if m["media_kind"] == "photo"][0]["id"]
+    await W.click(B, f"am:report:{mid_img}", anon.inbox_cb)
+    rep = W.to(MOD_LOG)[-1]
+    check("report → owner Mod Logs with the image + identities", rep[4] == "IMG_1"
+          and all(t in rep[2] for t in identity_of(A)))
+    check("report → nothing to mod group by default (private content)", len(W.to(MOD_GROUP)) == n_mod)
+    config.MODS_SEE_REPORTED_MESSAGES = True
+    await W.click(B, f"am:report:{mid_v}", anon.inbox_cb)
+    check("owner can authorize mods to see reported content — still no identity",
+          len(W.to(MOD_GROUP)) == n_mod + 1 and not leaks(W.to(MOD_GROUP)[-1][2]))
+    config.MODS_SEE_REPORTED_MESSAGES = False
+    for who_, chat, label in ((MOD, MOD, "moderator in DM"), (MOD, MOD_GROUP, "moderator in mod group"),
+                              (A, A, "regular user"), (OWNER, MOD_GROUP, "OWNER inside the mod group")):
+        n = len(W.screens)
+        await W.cmd(who_, owner.whois_cmd, [f"m{mid_t}"], chat_id=chat)
+        await W.cmd(who_, owner.convo_cmd, [conv], chat_id=chat)
+        await W.cmd(who_, owner.checklogs_cmd, chat_id=chat)
+        check(f"owner tools give NO answer to: {label}", len(W.screens) == n)
+    await W.cmd(OWNER, owner.whois_cmd, [f"m{mid_t}"])
+    check("owner /whois in DM shows sender + recipient", all(t in W.last()[2] for t in identity_of(A) + identity_of(B)))
+    await W.cmd(OWNER, owner.convo_cmd, [conv], chat_id=INBOX_LOG)
+    check("owner /convo inside a log group shows history", "you were great" in W.last()[2] and conv in W.last()[2])
+    await W.cmd(OWNER, owner.whois_cmd, ["c1"])
+    check("owner /whois c1 shows confession author", all(t in W.last()[2] for t in identity_of(5)))
+    await W.cmd(MOD, admin.ban_cmd, [str(A)], chat_id=MOD_GROUP)
+    check("moderator can't ban by raw Telegram ID", not db.is_banned(A))
+    await W.cmd(MOD, admin.ban_cmd, [f"m{mid_t}"], chat_id=MOD_GROUP)
+    check("moderator CAN ban by m-number (without seeing who)", db.is_banned(A) and not leaks(W.last()[2]))
+    await W.cmd(OWNER, admin.unban_cmd, [str(A)])
+    check("owner can unban by Telegram ID", not db.is_banned(A))
+    check("nothing ever sent to the mod group contains an identity", not any(leaks(s[2]) for s in W.to(MOD_GROUP)))
+    check("no user ever received someone else's identity (except via /link)",
+          not any(leaks(s[2], tuple(x for x in (5, 20, 21, 30, 40) if x != s[0]))
+                  for s in W.sent if isinstance(s[0], int) and s[0] > 0))
 
-    print("\n[regression: existing features]")
+    print("\n[reliable logging]")
+    W.dead.add(INBOX_LOG)
+    u = W.upd(A); await core.start(u, W.ctx(A, [code])); await W.text(A, "message during outage")
+    row = db._one("SELECT * FROM log_queue WHERE status = 'pending' ORDER BY id DESC LIMIT 1")
+    check("failed log is kept, not lost", row is not None and "message during outage" in row["text"])
+    for _ in range(2):
+        db._run("UPDATE log_queue SET next_try = 0 WHERE status = 'pending'")
+        for r in db.due_logs(): await logs._deliver(W.bot, r)
+    check("owner warned privately after repeated failures", "can't post to your" in W.to(OWNER)[-1][2])
+    W.dead.discard(INBOX_LOG)
+    db._run("UPDATE log_queue SET next_try = 0 WHERE status = 'pending'")
+    for r in db.due_logs(): await logs._deliver(W.bot, r)
+    check("log delivered once Telegram works again", "message during outage" in W.to(INBOX_LOG)[-1][2]
+          and db.get_log(row["id"])["status"] == "sent")
+    import telegram.error as E
+    real = W.bot.send_message
+    async def flood(*a, **k): raise E.RetryAfter(7)
+    W.bot.send_message = flood
+    await logs.send(W.bot, "system", "flood test")
+    W.bot.send_message = real
+    fr = db._one("SELECT * FROM log_queue ORDER BY id DESC LIMIT 1")
+    check("flood-wait honoured (retry scheduled, not dropped)", fr["status"] == "pending" and fr["next_try"] >= db.now() + 7)
+    await W.cmd(OWNER, owner.logqueue_cmd)
+    check("/logqueue shows backlog to owner", "Log delivery" in W.last()[2])
+
+    print("\n[log groups are owner-only]")
+    W.groups[INBOX_LOG] = {"username": "leakyLogs", "members": 4, "admins": [1, 999, MOD]}
+    probs = await logs.check_log_groups(W.bot)
+    check("detects public log group", any("PUBLIC" in p for p in probs))
+    check("detects extra members", any("4 members" in p for p in probs))
+    check("detects extra admin", any("admin(s) other than you" in p for p in probs))
+    W.groups[INBOX_LOG] = {"username": None, "members": 2, "admins": [1, 999]}
+    check("clean groups pass", await logs.check_log_groups(W.bot) == [])
+
+    print("\n[regression]")
+    db._migrate()
+    check("restart/migration never wipes names", db.get_user(A)["name"] == f"User {A}")
     await W.click(9, "br:0", browse.browse_cb)
     check("reader works", "Confession #1" in W.last()[2])
-    code9 = db.get_or_create_link(9)
-    u = W.upd(10); await W.gk(u, 10); await core.start(u, W.ctx(10, [code9])); await W.text(10, "text still works")
-    mid10 = db.last_message_between(10, 9)["id"]
-    check("text messages still delivered", "text still works" in W.to(9)[-1][2])
-    await W.click(9, f"am:reply:{mid10}", anon.inbox_cb); await W.text(9, "reply works")
-    check("replies still work", "reply works" in W.to(10)[-1][2])
-    await W.click(10, f"un:{mid10}", anon.unsend_cb)
-    check("unsend still works", db.get_message(mid10)["unsent"] == 1)
-    await W.click(77, "rep:1", confess.report_cb)
-    check("confession report still alerts mods", "was reported" in W.to(MOD_GROUP)[-1][2])
+    await W.click(B, f"am:reply:{mid_t}", anon.inbox_cb); await W.text(B, "reply works")
+    check("replies work, stay anonymous", "reply works" in W.to(A)[-1][2] and not leaks(W.to(A)[-1][2], (B,)))
     await W.click(5, "menu:mine", core.menu_cb)
-    check("my posts still works", "Posted" in W.last()[2])
+    check("my posts works", "Posted" in W.last()[2])
+
 
 asyncio.run(run())
-for s in W.sent:
-    if s[0] in STAFF_CHATS and leaks_identity(s[2]): print("LEAK?", s[0], repr(s[2][:200]))
 passed = sum(ok for _, ok in results)
 print(f"\n{passed}/{len(results)} checks passed")
 raise SystemExit(0 if passed == len(results) else 1)

@@ -6,10 +6,13 @@ from telegram.ext import Application
 
 import config
 import db
-from handlers import admin, anon, browse, confess, core
+import asyncio
+
+import logs
+from handlers import admin, anon, browse, confess, core, owner
 
 # Each step of the project adds a module here (core must stay first).
-MODULES = (core, confess, browse, anon, admin)
+MODULES = (core, confess, browse, anon, admin, owner)
 
 COMMANDS = [
     ("start", "Main menu"),
@@ -40,6 +43,13 @@ async def post_init(app: Application):
     log.info("Avalon is running as @%s", app.bot.username)
     if not config.ADMIN_IDS:
         log.warning("ADMIN_IDS is empty — nobody can approve confessions!")
+    log.info("Owner configured: %s · moderators: %d", "yes" if config.OWNER_ID else "NO",
+             len(config.ADMIN_IDS - {config.OWNER_ID}))
+    app.bot_data["log_retry"] = asyncio.get_running_loop().create_task(logs.retry_loop(app.bot))
+    try:
+        await owner.startup_check(app.bot)
+    except Exception:
+        log.exception("Log-group startup check failed")
 
 
 def main():

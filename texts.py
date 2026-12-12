@@ -1,31 +1,35 @@
 """All user-facing text in one place, so it's easy to edit the bot's voice.
 
-PRIVACY TEXT MUST MATCH THE CODE. Every claim below is backed by the implementation:
-- names/usernames are not stored (db.add_user takes only the ID; old values are wiped on start)
-- the mod group, channel and logs never show a Telegram identity (logs use anonymous u- codes)
-- there is no moderator command that reveals who someone is
-- inbox logs contain metadata only; message text/media reach moderators only when reported
-If you change what is stored or shown, update PRIVACY and PRIVACY_DETAILS too.
+PRIVACY TEXT MUST MATCH THE CODE. What the code actually does:
+- other users never see who you are (unless you choose /link)
+- moderators never see identities or private chats (mod group shows text + c42/m17 only;
+  reported private messages reach moderators only if the owner sets MODS_SEE_REPORTED_MESSAGES)
+- the OWNER's private log groups contain identities, full messages and photos/videos
+- Telegram ID, username and display name are stored
+PRIVACY_DETAILS says this plainly. If you change what is stored or shown, update it.
+Never claim "nobody can read your messages", "messages are never stored" or similar.
 """
 
 PRIVACY = (
     "🔒 <b>Your Privacy Matters</b>\n\n"
-    "Your identity stays private. Other users and moderators cannot see who you are. Your "
-    "messages are anonymous, and your personal identity is not displayed to recipients."
+    "Your identity is hidden from other users and moderators. The people you message don't "
+    "see who you are, unless you choose to share your profile with /link."
 )
 
 PRIVACY_DETAILS = (
     PRIVACY + "\n\n"
-    "📄 <b>What Avalon keeps, and why</b>\n"
-    "• <b>Your Telegram user ID</b> — so the bot can deliver replies, let you manage your posts, "
-    "and make blocks and bans work. It's never shown to other users or moderators.\n"
-    "• <b>Your confessions</b> — moderators read them before they're posted.\n"
-    "• <b>Your anonymous messages, photos and videos</b> — so they can be delivered, replied to "
-    "and unsent. Moderators only see one if the person who received it reports it.\n\n"
-    "Avalon doesn't save your name or username. Your profile is only shared if you choose "
-    "to with /link.\n\n"
+    "📄 <b>What Avalon keeps, and who can see it</b>\n"
+    "• <b>Your Telegram account</b> (ID, username, display name) is stored so the bot can deliver "
+    "messages and replies, let you manage your posts, and make blocks and bans work.\n"
+    "• <b>Confessions, anonymous messages, photos and videos</b> are stored so they can be "
+    "delivered, replied to and unsent. Moderators read confessions before posting them.\n\n"
+    "👤 <b>Who can see what</b>\n"
+    "• Other users: never who you are.\n"
+    "• Moderators: never who you are, and not your private messages.\n"
+    "• The Avalon owner: can see who sent what and review messages, photos and videos, "
+    "to keep the community safe and deal with abuse.\n\n"
     "<i>Deleting a confession or unsending a message removes it from the channel or their chat; "
-    "the bot's own record of it stays in its database, which lives on the server that runs Avalon.</i>"
+    "the bot keeps its own record.</i>"
 )
 
 WELCOME = (
@@ -34,7 +38,7 @@ WELCOME = (
     "🤫 <b>Confess</b> — post anonymously to the Avalon channel\n"
     "🔗 <b>My link</b> — let anyone send you anonymous messages\n"
     "📖 <b>Read</b> — browse confessions by mood, reply to their authors anonymously\n\n"
-    "🔒 Your identity stays private — other users and moderators can't see who you are."
+    "🔒 Your identity is hidden from other users and moderators."
 )
 
 RULES = (
@@ -75,7 +79,7 @@ CONFESS_PROMPT = (
     "💡 <i>Tips: no real names or details that identify someone — those get rejected.</i>"
 )
 
-ANON_REPLY_NOTE = "💌 Send your message anonymously. Your identity stays private."
+ANON_REPLY_NOTE = "💌 Send your message anonymously — they won't see who you are."
 
 CHAT_TIPS = (
     "<i>You can send text, 📸 photos or 🎬 videos (delivered only if they agree to receive media), "

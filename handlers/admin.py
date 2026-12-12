@@ -1,10 +1,12 @@
 """Step 5: moderator tools — /stats, /ban, /unban and the 'Ban sender' button.
 
-No moderator tool reveals who anyone is (there is no /whois). Refer to people by what
-you see in the mod group and logs; the bot looks up the account internally:
+No moderator tool reveals who anyone is. Refer to people by what you see; the bot looks
+up the account internally:
   c42         -> author of confession ID 42
   m17         -> sender of anonymous message m17
-  u-3f9a2c1b  -> the anonymous user code shown in the logs
+  u-3f9a2c1b  -> anonymous code from older (v4) log messages
+  123456789   -> a Telegram user ID (OWNER only — moderators never see IDs)
+Owner-only tools (identities, conversations, log checks) live in handlers/owner.py.
 """
 from telegram import Update
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
@@ -14,15 +16,17 @@ import db
 import logs
 from utils import esc, mark_done
 
-USAGE = "Usage: /ban c42 (confession ID), /ban m17 (message) or /ban u-3f9a2c1b (code from the logs)"
+USAGE = "Usage: /ban c42 (confession ID) or /ban m17 (message)"
 
 
 def _is_admin(update: Update) -> bool:
     return update.effective_user.id in config.ADMIN_IDS
 
 
-def _resolve(ref: str) -> int | None:
+def _resolve(ref: str, owner: bool = False) -> int | None:
     ref = ref.lower().lstrip("#")
+    if ref.isdigit():
+        return int(ref) if owner else None
     if ref.startswith("u-"):
         return next((uid for uid in db.all_user_ids() if logs.ref(uid) == ref), None)
     if len(ref) < 2 or not ref[1:].isdigit():
@@ -41,7 +45,7 @@ async def _set_ban(update: Update, context: ContextTypes.DEFAULT_TYPE, banned: b
         return
     if not context.args:
         return await update.effective_message.reply_text(USAGE)
-    user_id = _resolve(context.args[0])
+    user_id = _resolve(context.args[0], owner=update.effective_user.id == config.OWNER_ID)
     if user_id is None:
         return await update.effective_message.reply_text("Not found. " + USAGE)
     if user_id in config.ADMIN_IDS:
@@ -50,8 +54,8 @@ async def _set_ban(update: Update, context: ContextTypes.DEFAULT_TYPE, banned: b
     action = "🔨 Banned" if banned else "✅ Unbanned"
     # reply in the chat without identity (mods may be here); full details go to the mod log
     await update.effective_message.reply_text(f"{action} the person behind {context.args[0]}.")
-    await logs.send(context.bot, "mod", f"{action} {logs.ref_html(user_id)} (via {esc(context.args[0])})\n"
-                                        f"by mod {esc(update.effective_user.first_name)}")
+    await logs.send(context.bot, "mod", f"{action} {logs.who(user_id)} (via {esc(context.args[0])})\n"
+                                        f"by {logs.who(update.effective_user.id)}")
 
 
 async def ban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -92,8 +96,8 @@ async def ban_sender_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer("🔨 Sender banned.")
     await mark_done(query, f"🔨 Sender banned by {esc(query.from_user.first_name)}")
     await logs.send(context.bot, "mod", f"🔨 <b>Banned</b> sender of m{m['id']}: "
-                                        f"{logs.ref_html(m['sender_id'])}\n"
-                                        f"by mod {esc(query.from_user.first_name)}")
+                                        f"{logs.who(m['sender_id'])}\n"
+                                        f"by {logs.who(query.from_user.id)}")
 
 
 def register(app):

@@ -21,13 +21,12 @@ PRIVATE = filters.ChatType.PRIVATE
 
 
 async def gatekeeper(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Runs before every other handler: registers the user (ID only) and stops banned users."""
+    """Runs before every other handler: keeps the owner-only name mapping current and stops
+    banned users. Logs nothing (opening the bot or browsing is not logged)."""
     user = update.effective_user
     if user is None or user.is_bot:
         return
-    if db.add_user(user.id):
-        await logs.send(context.bot, "system",
-                        f"👤 <b>New user</b> {logs.ref_html(user.id)} · total {db.stats()['users']}")
+    db.add_user(user.id, user.username, user.full_name)
     if user.id in config.ADMIN_IDS or not db.is_banned(user.id):
         return
     if update.callback_query:

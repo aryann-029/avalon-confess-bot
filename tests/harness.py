@@ -7,8 +7,8 @@ def setup(db_path, old_schema_sql=None, **env):
     if os.path.exists(db_path): os.remove(db_path)
     if old_schema_sql:
         c = sqlite3.connect(db_path); c.executescript(old_schema_sql); c.commit(); c.close()
-    os.environ.update(BOT_TOKEN="123:secret", ADMIN_IDS="1", ADMIN_CHAT_ID="-100999", CHANNEL_ID="@chan",
-                      DB_PATH=db_path, **env)
+    os.environ.update({**dict(BOT_TOKEN="123:secret", ADMIN_IDS="1", ADMIN_CHAT_ID="-100999",
+                               CHANNEL_ID="@chan", DB_PATH=db_path), **env})
     tg = types.ModuleType("telegram")
     class Btn:
         def __init__(self, text, callback_data=None, url=None): self.text, self.cb, self.url = text, callback_data, url
@@ -23,7 +23,9 @@ def setup(db_path, old_schema_sql=None, **env):
     err = types.ModuleType("telegram.error")
     class TelegramError(Exception): pass
     class BadRequest(TelegramError): pass
-    err.TelegramError, err.BadRequest = TelegramError, BadRequest
+    class RetryAfter(TelegramError):
+        def __init__(self, retry_after): super().__init__("flood"); self.retry_after = retry_after
+    err.TelegramError, err.BadRequest, err.RetryAfter = TelegramError, BadRequest, RetryAfter
     ext = types.ModuleType("telegram.ext")
     class Stop(Exception): pass
     ext.ApplicationHandlerStop = Stop
@@ -38,7 +40,8 @@ class World:
     """Records every message the bot sends, per chat."""
     def __init__(self, core):
         self.core = core; self.sent = []; self.screens = []; self.ctxs = {}; self.n = 1000
-        self.dead = set()          # users who stopped the bot
+        self.dead = set()          # chats that refuse messages (stopped bot / bot removed)
+        self.groups = {}           # chat_id -> dict(username, members, admins)
         w = self
         class Bot:
             username = "AvalonConfessBot"
@@ -47,6 +50,14 @@ class World:
             async def send_video(self, chat, file_id, caption=None, **kw): return w._out(chat, "video", caption, kw, file_id)
             async def delete_message(self, chat, mid): w.sent.append((chat, "deleted", f"<deleted {mid}>", None, None))
             async def edit_message_text(self, *a, **k): pass
+            async def get_me(self): return types.SimpleNamespace(id=999)
+            async def get_chat(self, chat):
+                return types.SimpleNamespace(id=chat, username=w.groups.get(chat, {}).get("username"))
+            async def get_chat_member_count(self, chat): return w.groups.get(chat, {}).get("members", 2)
+            async def get_chat_administrators(self, chat):
+                return [types.SimpleNamespace(user=types.SimpleNamespace(id=i))
+                        for i in w.groups.get(chat, {}).get("admins", [1, 999])]
+            async def get_chat_member(self, chat, uid): return types.SimpleNamespace(status="member")
         self.bot = Bot()
     def _out(self, chat, kind, text, kw, file_id=None):
         import telegram.error as E

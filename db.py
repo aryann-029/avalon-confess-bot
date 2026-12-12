@@ -13,8 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
     joined_at    INTEGER NOT NULL,
     banned       INTEGER NOT NULL DEFAULT 0,
     inbox_paused INTEGER NOT NULL DEFAULT 0,
-    username     TEXT,                      -- no longer stored (kept empty for old databases)
-    name         TEXT,                      -- no longer stored (kept empty for old databases)
+    username     TEXT,                      -- owner-only (logs / owner commands)
+    name         TEXT,                      -- owner-only (logs / owner commands)
     last_seen    INTEGER
 );
 
@@ -91,6 +91,32 @@ CREATE TABLE IF NOT EXISTS pending_media (
     prompt_msg_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_pending_pair ON pending_media(sender_id, recipient_id, status);
+
+-- one row per pair of users who have exchanged anything: gives each chat a short ID (C12)
+CREATE TABLE IF NOT EXISTS conversations (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_lo    INTEGER NOT NULL,
+    user_hi    INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (user_lo, user_hi)
+);
+
+-- outbox for log messages: nothing is lost if Telegram fails, it's retried until delivered
+-- status: pending -> sent | dead (after too many attempts; still kept here)
+CREATE TABLE IF NOT EXISTS log_queue (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id    TEXT    NOT NULL,
+    kind       TEXT    NOT NULL,
+    text       TEXT    NOT NULL,
+    media_kind TEXT,
+    file_id    TEXT,
+    created_at INTEGER NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    next_try   INTEGER NOT NULL,
+    status     TEXT    NOT NULL DEFAULT 'pending',
+    last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_logq ON log_queue(status, next_try);
 CREATE INDEX IF NOT EXISTS idx_msg_pair ON messages(sender_id, recipient_id, created_at);
 
 CREATE TABLE IF NOT EXISTS blocks (
@@ -133,9 +159,6 @@ def _migrate() -> None:
         for column, kind in columns:
             if column not in have:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-    # Names/usernames are no longer stored: wipe any saved by older versions.
-    _conn.execute("UPDATE users SET username = NULL, name = NULL "
-                  "WHERE username IS NOT NULL OR name IS NOT NULL")
 
 
 def now() -> int:
@@ -161,11 +184,17 @@ def _all(sql, params=()):
 
 # ---------------------------------------------------------------- users
 
-def add_user(user_id: int) -> bool:
-    """Register a user by Telegram ID only (no name/username is stored).
+def add_user(user_id: int, username: str | None = None, name: str | None = None) -> bool:
+    """Register a user and refresh their name/username (owner-only data).
     Returns True the first time we see them."""
-    return _run("INSERT OR IGNORE INTO users(user_id, joined_at) VALUES (?, ?)",
-                (user_id, now())).rowcount > 0
+    with _lock:
+        is_new = _conn.execute("INSERT OR IGNORE INTO users(user_id, joined_at) VALUES (?, ?)",
+                               (user_id, now())).rowcount > 0
+        if name is not None:
+            _conn.execute("UPDATE users SET username = ?, name = ?, last_seen = ? WHERE user_id = ?",
+                          (username, name, now(), user_id))
+        _conn.commit()
+        return is_new
 
 
 def all_user_ids() -> list[int]:
@@ -476,6 +505,68 @@ def claim_pending(pid: int, new_status: str) -> bool:
 def count_recent_pending(sender_id: int, recipient_id: int, since: int) -> int:
     return _one("SELECT COUNT(*) FROM pending_media WHERE sender_id = ? AND recipient_id = ? "
                 "AND created_at >= ? AND status != 'delivered'", (sender_id, recipient_id, since))[0]
+
+
+# ---------------------------------------------------------------- conversations (owner-only mapping)
+
+def conversation_id(a: int, b: int) -> int:
+    lo, hi = _pair(a, b)
+    with _lock:
+        _conn.execute("INSERT OR IGNORE INTO conversations(user_lo, user_hi, created_at) VALUES (?, ?, ?)",
+                      (lo, hi, now()))
+        _conn.commit()
+        return _conn.execute("SELECT id FROM conversations WHERE user_lo = ? AND user_hi = ?",
+                             (lo, hi)).fetchone()[0]
+
+
+def get_conversation(conv_id: int):
+    return _one("SELECT * FROM conversations WHERE id = ?", (conv_id,))
+
+
+def conversation_messages(a: int, b: int, limit: int = 20):
+    rows = _all("SELECT * FROM messages WHERE (sender_id = ? AND recipient_id = ?) OR "
+                "(sender_id = ? AND recipient_id = ?) ORDER BY id DESC LIMIT ?", (a, b, b, a, limit))
+    return list(reversed(rows))
+
+
+# ---------------------------------------------------------------- log outbox
+
+def enqueue_log(chat_id, kind: str, text: str, media_kind=None, file_id=None) -> int:
+    return _run("INSERT INTO log_queue(chat_id, kind, text, media_kind, file_id, created_at, next_try) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (str(chat_id), kind, text, media_kind, file_id, now(), now())).lastrowid
+
+
+def get_log(qid: int):
+    return _one("SELECT * FROM log_queue WHERE id = ?", (qid,))
+
+
+def due_logs(limit: int = 20):
+    return _all("SELECT * FROM log_queue WHERE status = 'pending' AND next_try <= ? ORDER BY id LIMIT ?",
+                (now(), limit))
+
+
+def log_sent(qid: int) -> None:
+    _run("UPDATE log_queue SET status = 'sent', attempts = attempts + 1, text = '', "
+         "file_id = NULL WHERE id = ?", (qid,))
+
+
+def log_failed(qid: int, delay: int, error: str, max_attempts: int) -> int:
+    with _lock:
+        _conn.execute("UPDATE log_queue SET attempts = attempts + 1, next_try = ?, last_error = ? WHERE id = ?",
+                      (now() + delay, error[:300], qid))
+        _conn.execute("UPDATE log_queue SET status = 'dead' WHERE id = ? AND attempts >= ?", (qid, max_attempts))
+        _conn.commit()
+        return _conn.execute("SELECT attempts FROM log_queue WHERE id = ?", (qid,)).fetchone()[0]
+
+
+def log_queue_stats() -> dict:
+    return {r["status"]: r["n"] for r in _all("SELECT status, COUNT(*) AS n FROM log_queue GROUP BY status")}
+
+
+def revive_dead_logs() -> int:
+    return _run("UPDATE log_queue SET status = 'pending', attempts = 0, next_try = ? WHERE status = 'dead'",
+                (now(),)).rowcount
 
 
 # ---------------------------------------------------------------- stats

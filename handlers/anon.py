@@ -7,7 +7,9 @@
 * /link — voluntarily share your own Telegram profile with the person you're talking to.
 * Reply, block, report and unsend on every message.
 
-Privacy: logs get metadata only (message number, type, status) — never text, media or who.
+Privacy: users never see each other's identity (unless they choose /link) and moderators
+never see identities or private chats. The OWNER's private Inbox Logs get every message with
+sender, recipient, conversation ID, full text and the actual photo/video (see logs.py).
 Callback buttons carry message/request numbers only, never Telegram user IDs.
 """
 from telegram import Update
@@ -141,6 +143,15 @@ def _target(update, context, state):
     return None
 
 
+def _log_head(label: str, sender: int, recipient: int, ref: str = "", status: str = "") -> str:
+    """Header for an owner-only inbox log entry."""
+    return (f"{label} · {logs.conv(sender, recipient)}{' · ' + ref if ref else ''}\n"
+            f"🕒 {logs.stamp()}\n"
+            f"👤 from {logs.who(sender)}\n"
+            f"🎯 to {logs.who(recipient)}"
+            + (f"\n📌 {status}" if status else ""))
+
+
 def _rate_limited(uid: int, recipient: int) -> bool:
     since = db.now() - 3600
     return (db.count_recent_messages(uid, recipient, since) +
@@ -198,7 +209,7 @@ async def _deliver(update, context, text: str, recipient: int, reply_to, confess
                          confession["id"] if confession else None)
     blocked = db.is_blocked(recipient, uid)
 
-    status = "blocked — not delivered" if blocked else "delivered"
+    status = "blocked by recipient — not delivered" if blocked else "delivered"
     if not blocked:
         sent = await safe_send(context.bot, recipient, _header(reply_to, confession) + quote(text),
                                reply_markup=kb.inbox(mid))
@@ -209,7 +220,8 @@ async def _deliver(update, context, text: str, recipient: int, reply_to, confess
 
     kind = ("Reply" if reply_to else
             f"Reply to Confession #{confession['public_no']}" if confession else "Anonymous message")
-    await logs.send(context.bot, "inbox", f"📩 <b>{kind}</b> · m{mid} · text · {status}")
+    await logs.send(context.bot, "inbox",
+                    _log_head(f"📩 <b>{kind}</b>", uid, recipient, f"m{mid}", status) + f"\n\n{quote(text)}")
 
     if status.startswith("failed"):
         return await respond(update, "😕 Couldn't deliver — they may have stopped the bot.",
@@ -254,11 +266,11 @@ async def got_media(update: Update, context: ContextTypes.DEFAULT_TYPE, state):
 
     if db.is_blocked(recipient, uid):
         db.claim_pending(pid, "dropped")    # blocked: nothing is ever sent, sender isn't told
-        await logs.send(context.bot, "inbox", f"📨 <b>Media request</b> r{pid} · {kind} · blocked — dropped")
+        await _log_media(context, db.get_pending(pid), "blocked by recipient — not delivered")
         return await respond(update, texts.MEDIA_WAITING, kb.home())
 
     if db.media_allowed(uid, recipient):
-        mid = await _deliver_media(context, db.get_pending(pid))
+        mid = await _deliver_media(context, db.get_pending(pid), log_media=True)
         if mid:
             return await respond(update, f"✅ <b>{MEDIA_LABEL[kind].capitalize()} sent anonymously!</b>",
                                  kb.after_send(mid, again=False, stop_media=True))
@@ -274,16 +286,29 @@ async def got_media(update: Update, context: ContextTypes.DEFAULT_TYPE, state):
             return await respond(update, "😕 Couldn't deliver — they may have stopped the bot.",
                                  kb.home())
         db.set_prompt(pid, prompt.message_id)
-    await logs.send(context.bot, "inbox", f"📨 <b>Media request</b> r{pid} · {kind} · waiting for consent")
+    await _log_media(context, db.get_pending(pid), "consent requested — waiting")
     await respond(update, texts.MEDIA_WAITING, kb.home())
 
 
-async def _deliver_media(context, p) -> int | None:
-    """Deliver one pending photo/video exactly once. Returns the message number or None."""
+async def _log_media(context, p, status: str, mid: int | None = None) -> None:
+    """Owner log with the ACTUAL photo/video, identities and caption."""
+    label = f"{'📸' if p['kind'] == 'photo' else '🎬'} <b>Anonymous {p['kind']}</b>"
+    ref = f"r{p['id']}" + (f" → m{mid}" if mid else "")
+    text = _log_head(label, p["sender_id"], p["recipient_id"], ref, status)
+    if p["caption"]:
+        text += f"\n\n{quote(p['caption'], 600)}"
+    await logs.send(context.bot, "inbox", text, media_kind=p["kind"], file_id=p["file_id"])
+
+
+async def _deliver_media(context, p, log_media: bool = False) -> int | None:
+    """Deliver one pending photo/video exactly once. Returns the message number or None.
+    log_media=True also logs the media itself (when it wasn't logged at request time)."""
     if not p or not db.claim_pending(p["id"], "delivered"):
         return None
     if db.is_blocked(p["recipient_id"], p["sender_id"]) or db.is_banned(p["sender_id"]):
         db._run("UPDATE pending_media SET status = 'dropped' WHERE id = ?", (p["id"],))
+        await logs.send(context.bot, "inbox", _log_head("📨 <b>Queued media dropped</b>", p["sender_id"],
+                        p["recipient_id"], f"r{p['id']}", "sender blocked or banned"))
         return None
     reply_to = db.get_message(p["reply_to"]) if p["reply_to"] else None
     confession = db.get_confession(p["confession_id"]) if p["confession_id"] else None
@@ -297,10 +322,18 @@ async def _deliver_media(context, p) -> int | None:
     except TelegramError:
         db._run("UPDATE pending_media SET status = 'failed' WHERE id = ?", (p["id"],))
         db.mark_unsent(mid)
-        await logs.send(context.bot, "inbox", f"📨 <b>Media</b> r{p['id']} · {p['kind']} · failed")
+        if log_media:
+            await _log_media(context, p, "failed — recipient stopped the bot", mid)
+        else:
+            await logs.send(context.bot, "inbox", _log_head(f"📨 <b>{p['kind'].capitalize()} failed</b>",
+                            p["sender_id"], p["recipient_id"], f"r{p['id']}", "recipient stopped the bot"))
         return None
     db.set_delivered(mid, sent.message_id)
-    await logs.send(context.bot, "inbox", f"📨 <b>Media</b> r{p['id']} → m{mid} · {p['kind']} · delivered")
+    if log_media:
+        await _log_media(context, p, "delivered (consent already given)", mid)
+    else:
+        await logs.send(context.bot, "inbox", _log_head(f"📨 <b>{p['kind'].capitalize()} delivered</b>",
+                        p["sender_id"], p["recipient_id"], f"r{p['id']} → m{mid}", "delivered after consent"))
     return mid
 
 
@@ -336,7 +369,8 @@ async def consent_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
                               "message, or block the sender.", None)
         await safe_send(context.bot, sender,
                         f"✅ They accepted — {delivered} item(s) delivered anonymously.")
-        await logs.send(context.bot, "inbox", f"✅ <b>Media consent given</b> (r{p['id']}) · {delivered} delivered")
+        await logs.send(context.bot, "inbox", _log_head("✅ <b>Media consent ACCEPTED</b>", sender, me,
+                        f"r{p['id']}", f"{delivered} item(s) delivered"))
     else:
         for item in db.pending_between(sender, me):
             db.claim_pending(item["id"], "declined")
@@ -346,7 +380,8 @@ async def consent_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
                               "their messages.</i>", None)
         await safe_send(context.bot, sender,
                         "🙅 The recipient isn't comfortable receiving media. Nothing was delivered.")
-        await logs.send(context.bot, "inbox", f"❌ <b>Media consent declined</b> (r{p['id']})")
+        await logs.send(context.bot, "inbox", _log_head("❌ <b>Media consent DECLINED</b>", sender, me,
+                        f"r{p['id']}", "nothing delivered"))
 
 
 async def stop_media_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -357,7 +392,9 @@ async def stop_media_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not m or uid not in (m["sender_id"], m["recipient_id"]):
         return await query.answer("Not available.", show_alert=True)
     db.withdraw_media(m["sender_id"], m["recipient_id"])
-    await logs.send(context.bot, "inbox", f"🚫 <b>Media consent withdrawn</b> (conversation of m{m['id']})")
+    other = m["recipient_id"] if uid == m["sender_id"] else m["sender_id"]
+    await logs.send(context.bot, "inbox", _log_head("🚫 <b>Media consent WITHDRAWN</b>", uid, other,
+                    f"via m{m['id']}", "withdrawn by the 'from' user"))
     await query.answer("🚫 Media stopped in this chat. A new request will be needed to send any more.",
                        show_alert=True)
 
@@ -398,7 +435,8 @@ async def link_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await query.answer()
             return await respond(update, "😕 Couldn't reach them — they may have stopped the bot.",
                                  kb.home())
-    await logs.send(context.bot, "inbox", "🔗 <b>Profile shared</b> by choice in a conversation")
+    await logs.send(context.bot, "inbox", _log_head("🔗 <b>Profile shared with /link</b>", query.from_user.id,
+                    peer, "", f"shared https://t.me/{esc(username)}"))
     await query.answer("Shared")
     await respond(update, "✅ <b>Profile shared.</b> They can now open your Telegram profile.",
                   kb.home())
@@ -427,7 +465,8 @@ async def unsend_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except TelegramError:
                 pass
     db.mark_unsent(m["id"])
-    await logs.send(context.bot, "inbox", f"↩️ <b>Unsent</b> m{m['id']}")
+    await logs.send(context.bot, "inbox", _log_head("↩️ <b>Message unsent</b>", m["sender_id"],
+                    m["recipient_id"], f"m{m['id']}", "removed from recipient's chat (kept in database)"))
     await query.answer("↩️ Unsent")
     await respond(update, "↩️ <b>Message unsent.</b>\n\nIt was removed from their chat.", kb.home())
 
@@ -459,31 +498,41 @@ async def inbox_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.answer("🚫 Blocked. You won't get messages from this person again.",
                            show_alert=True)
         await query.edit_message_reply_markup(kb.inbox(m["id"], blocked=True, media=media))
+        await logs.send(context.bot, "inbox", _log_head("🚫 <b>Blocked</b>", uid, m["sender_id"],
+                        f"via m{m['id']}", "'from' user blocked the 'to' user"))
 
     elif action == "unblock":
         db.unblock(uid, m["sender_id"])
         await query.answer("✅ Unblocked.")
         await query.edit_message_reply_markup(kb.inbox(m["id"], media=media))
+        await logs.send(context.bot, "inbox", _log_head("✅ <b>Unblocked</b>", uid, m["sender_id"],
+                        f"via m{m['id']}"))
 
     elif action == "report":
         if not db.mark_reported(m["id"]):
             return await query.answer("Already reported.", show_alert=True)
         label = MEDIA_LABEL.get(m["media_kind"], "message")
         report = f"🚩 <b>Reported anonymous {label}</b> · m{m['id']}"
-        if media:   # moderators need to see reported media to judge it
-            send = context.bot.send_photo if m["media_kind"] == "photo" else context.bot.send_video
-            try:
-                await send(config.ADMIN_CHAT_ID, m["media_file_id"],
-                           caption=report + (f"\n\n{quote(m['text'], 800)}" if m["text"] else ""),
-                           parse_mode=HTML, reply_markup=kb.message_report(m["id"]))
-            except TelegramError:
-                await safe_send(context.bot, config.ADMIN_CHAT_ID, report + " (media unavailable)",
+        body = f"\n\n{quote(m['text'], 700)}" if m["text"] else ""
+        # Owner: full report with identities and the content/media, in the private Mod Logs.
+        owner_text = (_log_head(report, m["sender_id"], m["recipient_id"], "", "reported by the 'to' user")
+                      + body + f"\n\nBan sender: <code>/ban m{m['id']}</code>")
+        await logs.send(context.bot, "mod", owner_text,
+                        media_kind=m["media_kind"] if media else None,
+                        file_id=m["media_file_id"] if media else None)
+        # Moderators: content (never identities) only if the owner allowed it.
+        if config.MODS_SEE_REPORTED_MESSAGES:
+            if media:
+                send = context.bot.send_photo if m["media_kind"] == "photo" else context.bot.send_video
+                try:
+                    await send(config.ADMIN_CHAT_ID, m["media_file_id"], caption=report + body,
+                               parse_mode=HTML, reply_markup=kb.message_report(m["id"]))
+                except TelegramError:
+                    await safe_send(context.bot, config.ADMIN_CHAT_ID, report + " (media unavailable)",
+                                    reply_markup=kb.message_report(m["id"]))
+            else:
+                await safe_send(context.bot, config.ADMIN_CHAT_ID, report + body,
                                 reply_markup=kb.message_report(m["id"]))
-        else:
-            await safe_send(context.bot, config.ADMIN_CHAT_ID, f"{report}\n\n{quote(m['text'])}",
-                            reply_markup=kb.message_report(m["id"]))
-        await logs.send(context.bot, "mod", f"🚩 <b>Message report</b> m{m['id']} · sender "
-                                            f"{logs.ref_html(m['sender_id'])}")
         await query.answer("🚩 Reported to the moderators. You can also block them.",
                            show_alert=True)
 
