@@ -16,6 +16,7 @@ Game activity is never written to the owner logs (it's play, not moderation).
 """
 import asyncio
 import html
+import os
 import random
 import time
 
@@ -27,6 +28,7 @@ from telegram.error import TelegramError
 from telegram.ext import (CallbackQueryHandler, ChatMemberHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
+import config
 import db
 import keyboards as kb
 import wordlists
@@ -50,6 +52,26 @@ DROP_CHECK_EVERY = 60
 DROPS: dict[int, dict] = {}       # chat_id -> active falling star
 
 GROUPS = filters.ChatType.GROUPS
+CUR = config.CURRENCY_EMOJI          # ✨
+CURN = config.CURRENCY               # Stardust
+
+# Aurora cards (assets/*.jpg); uploaded once, then reused by Telegram file_id
+_ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+CARD_IDS: dict[str, str] = {}
+
+
+async def _card(bot, chat_id, key: str, caption: str, markup=None):
+    """Send an aurora picture card with a caption; falls back to plain text."""
+    try:
+        if key in CARD_IDS:
+            return await bot.send_photo(chat_id, CARD_IDS[key], caption=caption, parse_mode=HTML,
+                                        reply_markup=markup)
+        with open(os.path.join(_ASSETS, f"{key}.jpg"), "rb") as f:
+            msg = await bot.send_photo(chat_id, f, caption=caption, parse_mode=HTML, reply_markup=markup)
+        CARD_IDS[key] = msg.photo[-1].file_id
+        return msg
+    except (TelegramError, OSError):
+        return await _say(bot, chat_id, caption, markup)
 
 
 # ---------------------------------------------------------------- helpers
@@ -104,7 +126,7 @@ MENU_TEXT = (
     "🔗 <b>Letter Chain</b> · each word starts where the last one ended\n"
     "✨ <b>Starlight Scramble</b> · unscramble the letters first\n"
     "🌠 <b>Falling stars</b> · words drop by themselves — catch them!\n\n"
-    "<i>/top for the leaderboards</i>"
+    f"<i>Every win earns {CUR} {CURN} · /top for the leaderboards · /stardust for yours</i>"
 )
 
 
@@ -121,17 +143,17 @@ async def games_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Add me to a group, then type /games there.\n"
             "<i>Make me an admin so I can see everyone's guesses.</i>",
             Markup([[Btn("➕ Add Avalon to a group", url=add)], [kb.home_btn()]]))
-    await update.effective_message.reply_text(MENU_TEXT, parse_mode=HTML, reply_markup=menu_markup())
+    await _card(context.bot, chat.id, "games", MENU_TEXT, menu_markup())
 
 
 def _board(rows, title: str, empty: str) -> str:
     if not rows:
         return f"{title}\n\n<i>{empty}</i>"
-    medals = ["🥇", "🥈", "🥉"] + ["✨"] * 7
-    lines = [f"{medals[i]} {html.escape(r['name'] or 'someone')} — <b>{r['points']}</b> pts"
-             + (f" · {r['wins']} win{'s' if r['wins'] != 1 else ''}" if r["wins"] else "")
+    medals = ["🥇", "🥈", "🥉"] + [f"{n}." for n in range(4, 11)]
+    lines = [f"{medals[i]} {mention(r['user_id'], r['name'])} — <b>{r['points']}</b> {CUR}"
+             + (f" · {r['wins']} 🏆" if r["wins"] else "")
              for i, r in enumerate(rows)]
-    return f"{title}\n\n" + "\n".join(lines)
+    return f"{title}\n\n" + "\n".join(lines) + f"\n\n<i>{CUR} {CURN} · 🏆 wins</i>"
 
 
 def _top_markup(showing: str, in_group: bool):
@@ -143,7 +165,7 @@ def _top_markup(showing: str, in_group: bool):
 
 def _top_text(chat, showing: str) -> str:
     if showing == "world":
-        return _board(db.world_leaderboard(10), "🌍 <b>World leaderboard</b>",
+        return _board(db.world_leaderboard(10), "🌍 <b>World leaderboard</b> · brightest stars everywhere",
                       "No points anywhere yet — start a game with /games 🌙")
     return _board(db.game_leaderboard(chat.id, 10),
                   f"🏆 <b>Leaderboard · {html.escape(chat.title or 'this group')}</b>",
@@ -155,19 +177,35 @@ async def leaderboard_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
     in_group = chat.type != ChatType.PRIVATE
     showing = "group" if in_group else "world"
-    await context.bot.send_message(chat.id, _top_text(chat, showing), parse_mode=HTML,
-                                   reply_markup=_top_markup(showing, in_group))
+    await _card(context.bot, chat.id, "top", _top_text(chat, showing), _top_markup(showing, in_group))
 
 
 async def top_toggle_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     showing = query.data.split(":")[2]
     await query.answer()
+    text, markup = _top_text(update.effective_chat, showing), _top_markup(showing, True)
     try:
-        await query.edit_message_text(_top_text(update.effective_chat, showing), parse_mode=HTML,
-                                      reply_markup=_top_markup(showing, True))
+        if query.message and query.message.photo:
+            await query.edit_message_caption(caption=text, parse_mode=HTML, reply_markup=markup)
+        else:
+            await query.edit_message_text(text, parse_mode=HTML, reply_markup=markup)
     except TelegramError:
         pass
+
+
+async def stardust_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/stardust — your balance (here and everywhere) and world rank."""
+    user, chat = update.effective_user, update.effective_chat
+    in_group = chat.type != ChatType.PRIVATE
+    s = db.stardust(user.id, chat.id if in_group else None)
+    if not s["total"]:
+        return await update.effective_message.reply_text(
+            f"{CUR} <b>No {CURN} yet</b>\n\nCatch a 🌠 falling star or win a game to earn some.", parse_mode=HTML)
+    here = f"\n🏠 Here: <b>{s['here']}</b> {CUR}" if in_group else ""
+    await update.effective_message.reply_text(
+        f"{CUR} <b>{html.escape(user.first_name)}'s {CURN}</b>\n{here}\n🌍 Everywhere: <b>{s['total']}</b> {CUR}"
+        f"\n🏆 Wins: {s['wins']} · world rank <b>#{s['world_rank']}</b>", parse_mode=HTML)
 
 
 async def groups_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -220,7 +258,7 @@ async def menu_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await query.answer("A game is already running — /stopgame to end it.", show_alert=True)
     await query.answer()
     if action == "menu":
-        return await _say(context.bot, update.effective_chat.id, MENU_TEXT, menu_markup())
+        return await _card(context.bot, update.effective_chat.id, "games", MENU_TEXT, menu_markup())
     if action == "lb":
         return await leaderboard_cmd(update, context)
     if action in ("mw4", "mw5"):
@@ -261,7 +299,7 @@ async def start_moonword(update, context, length: int):
          "starter": update.effective_user.id, "board": None, "absent": set()}
     context.chat_data["game"] = g
     blank = " ".join("_" * length)
-    await _say(context.bot, update.effective_chat.id,
+    await _card(context.bot, update.effective_chat.id, "moon",
                f"🌙 <b>Moonword</b> · {length} letters\n\n"
                f"A word is hiding in the night sky. Type any {length}-letter word to guess — "
                f"everyone plays together, {MOONWORD_TRIES} guesses each.\n\n"
@@ -305,7 +343,7 @@ async def _moonword_guess(update, context, g, text: str):
         db.add_game_points(chat_id, user.id, user.first_name, pts, win=True)
         return await _say(context.bot, chat_id,
                           f"{''.join(colours)}\n\n✨ {mention(user.id, user.first_name)} found it — "
-                          f"<b>{word.upper()}</b>! <b>+{pts}</b> 🌙\n"
+                          f"<b>{word.upper()}</b>! <b>+{pts}</b> {CUR}\n"
                           f"<i>{len(g['guesses'])} guesses from the group</i>",
                           again(f"g:mw{g['length']}", "🌙 Play again"))
 
@@ -347,10 +385,10 @@ async def start_scramble(update, context, rounds: int):
     g = {"kind": "scr", "pool": pool[:rounds], "round": 0, "rounds": rounds, "answer": None,
          "scores": {}, "starter": update.effective_user.id, "solved": True}
     context.chat_data["game"] = g
-    await _say(context.bot, update.effective_chat.id,
+    await _card(context.bot, update.effective_chat.id, "star",
                f"✨ <b>Starlight Scramble</b> · {rounds} rounds\n\n"
                "Unscramble the letters — the first right answer wins the round.\n"
-               "<i>2 points before the hint, 1 after.</i>")
+               f"<i>+2 {CUR} before the hint, +1 {CUR} after.</i>")
     await _scramble_next(context, update.effective_chat.id, g)
 
 
@@ -399,7 +437,7 @@ async def _scramble_guess(update, context, g, text: str):
     g["scores"][user.id] = (user.first_name, total + pts)
     db.add_game_points(update.effective_chat.id, user.id, user.first_name, pts)
     chat_id = update.effective_chat.id
-    await _say(context.bot, chat_id, f"✨ {mention(user.id, user.first_name)} — <b>{target.upper()}</b>! <b>+{pts}</b>")
+    await _say(context.bot, chat_id, f"✨ {mention(user.id, user.first_name)} — <b>{target.upper()}</b>! <b>+{pts}</b> {CUR}")
 
     async def gap():
         await asyncio.sleep(SCRAMBLE_GAP)
@@ -554,7 +592,7 @@ async def _chain_guess(update, context, g, text: str):
         last = word[-2]
     g["letter"] = last
     g["idx"] = (g["idx"] + 1) % len(g["alive"])
-    await _say(context.bot, update.effective_chat.id, f"✅ <b>{word.upper()}</b> · +1")
+    await _say(context.bot, update.effective_chat.id, f"✅ <b>{word.upper()}</b> · +1 {CUR}")
     await _chain_prompt(context, update.effective_chat.id, g)
 
 
@@ -563,7 +601,7 @@ async def _chain_finish(context, chat_id, g):
     uid, name = g["alive"][0]
     db.add_game_points(chat_id, uid, name, 3, win=True)
     await _say(context.bot, chat_id,
-               f"🏆 {mention(uid, name)} is the last one standing! <b>+3</b>\n"
+               f"🏆 {mention(uid, name)} is the last one standing! <b>+3</b> {CUR}\n"
                f"<i>{len(g['used'])} words in the chain</i>",
                again("g:chain", "🔗 Play again"))
 
@@ -573,10 +611,10 @@ async def _chain_finish(context, chat_id, g):
 async def drop_star(bot, chat_id: int) -> bool:
     """Post a falling-star scramble in a group. Returns False if the bot can't post there."""
     category, word = random.choice(wordlists.scramble_answers())
-    msg = await _say(bot, chat_id,
+    msg = await _card(bot, chat_id, "star",
                      "🌠 <b>A falling star!</b>\n\nUnscramble it before it fades:\n\n"
                      f"<b>{scramble(word)}</b>\n\n<i>{category} · {len(word)} letters · "
-                     f"{DROP_TIMEOUT // 60} minutes · +{DROP_POINTS}</i>")
+                     f"{DROP_TIMEOUT // 60} minutes · +{DROP_POINTS} {CUR}</i>")
     if not msg:
         return False
     star = {"answer": word, "posted": time.time()}
@@ -606,7 +644,7 @@ async def _drop_guess(update, context, text: str) -> bool:
     db.add_game_points(chat_id, user.id, user.first_name, DROP_POINTS)
     secs = int(time.time() - star["posted"])
     await _say(context.bot, chat_id, f"🌠 {mention(user.id, user.first_name)} caught the star — "
-                                     f"<b>{target.upper()}</b>! <b>+{DROP_POINTS}</b>\n<i>in {secs}s</i>")
+                                     f"<b>{target.upper()}</b>! <b>+{DROP_POINTS}</b> {CUR} {CURN}\n<i>in {secs}s</i>")
     return True
 
 
@@ -676,7 +714,7 @@ async def bot_membership(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def group_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(MENU_TEXT, parse_mode=HTML, reply_markup=menu_markup())
+    await _card(context.bot, update.effective_chat.id, "games", MENU_TEXT, menu_markup())
 
 
 async def added_to_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -698,6 +736,7 @@ def register(app):
     app.add_handler(CommandHandler("chain", chain_cmd, filters=GROUPS))
     app.add_handler(CommandHandler(["top", "leaderboard"], leaderboard_cmd))
     app.add_handler(CommandHandler("groups", groups_cmd))
+    app.add_handler(CommandHandler(["stardust", "balance"], stardust_cmd))
     app.add_handler(CommandHandler("drops", drops_cmd, filters=GROUPS))
     app.add_handler(CallbackQueryHandler(top_toggle_cb, pattern=r"^g:top:(group|world)$"))
     app.add_handler(ChatMemberHandler(bot_membership, ChatMemberHandler.MY_CHAT_MEMBER))

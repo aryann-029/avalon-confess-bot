@@ -2,7 +2,7 @@
 Run from the repo root:  python tests/test_bot.py
 """
 import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import asyncio, re, tempfile, time
+import asyncio, re, tempfile, time, types
 import harness
 
 # A database as left by v4 on the live server: names wiped, some messages already there.
@@ -404,13 +404,38 @@ async def run():
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "handlers", "games.py")).read()
     check("/moonword, /moon and /word all start Moonword", '["moonword", "moon", "word"]' in src)
 
+    print("\n[stardust + cards]")
+    G.CARD_IDS.clear()
+    await W.gcmd(A, GRP, G.games_cmd)
+    m = W.to(GRP)[-1]
+    check("games menu is an aurora picture card", m[1] == "photo" and "Avalon · Games" in m[2] and "Stardust" in m[2])
+    await W.gcmd(A, GRP, G.games_cmd)
+    check("card image uploaded once, then reused", W.to(GRP)[-1][4] == G.CARD_IDS["games"])
+    await W.gcmd(A, GRP, G.leaderboard_cmd)
+    t = W.to(GRP)[-1]
+    check("/top is a picture card", t[1] == "photo")
+    check("leaderboard names are Telegram links, not @usernames",
+          f'href="tg://user?id={A}"' in t[2] and "@user" not in t[2])
+    check("leaderboard shows ✨ points", "✨" in t[2])
+    u, q = W.cbq(A, "g:top:world"); q.message.photo = [1]
+    u.effective_chat = types.SimpleNamespace(type="supergroup", id=GRP, title="Night Owls")
+    await G.top_toggle_cb(u, W.gctx(A, GRP))
+    check("World button flips the same card (caption edit)", "World leaderboard" in W.last()[2] and W.last()[1] == "edit")
+    await W.gcmd(A, GRP, G.stardust_cmd)
+    sd = db.stardust(A, GRP)
+    check("/stardust shows here, everywhere and world rank", f"Here: <b>{sd['here']}</b>" in W.last()[2]
+          and f"Everywhere: <b>{sd['total']}</b>" in W.last()[2] and f"#{sd['world_rank']}" in W.last()[2])
+    await W.cmd(51, G.stardust_cmd)
+    check("/stardust with none yet is gentle", "No Stardust yet" in W.last()[2])
+
     print("\n[falling stars + /groups]")
     G.DROP_TIMEOUT = 0.15
     for t in G.DROPS.values(): t["task"].cancel()
     G.DROPS.clear()
     _r.choice = lambda seq: ("🌿 nature", "river") if seq and isinstance(seq[0], tuple) else orig(seq)
     ok = await G.drop_star(W.bot, GRP); _r.choice = orig
-    check("a falling star drops a scrambled word", ok and "falling star" in gsent()[-1] and "10" not in "x")
+    check("a falling star drops a scrambled word, on the star card", ok and "falling star" in gsent()[-1]
+          and W.to(GRP)[-1][1] == "photo")
     n = len(gsent())
     await W.gtext(B, GRP, "ocean")
     check("wrong answers are ignored quietly", len(gsent()) == n)

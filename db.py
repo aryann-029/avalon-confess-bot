@@ -616,6 +616,17 @@ def world_leaderboard(limit: int = 10):
                 "ORDER BY points DESC, wins DESC LIMIT ?", (limit,))
 
 
+def stardust(user_id: int, chat_id: int | None = None) -> dict:
+    total = _one("SELECT COALESCE(SUM(points), 0) AS p, COALESCE(SUM(wins), 0) AS w FROM game_scores "
+                 "WHERE user_id = ?", (user_id,))
+    rank = _one("SELECT COUNT(*) + 1 FROM (SELECT user_id, SUM(points) AS p FROM game_scores GROUP BY user_id) "
+                "WHERE p > ?", (total["p"],))[0]
+    here = _one("SELECT points, wins FROM game_scores WHERE chat_id = ? AND user_id = ?",
+                (chat_id, user_id)) if chat_id else None
+    return {"total": total["p"], "wins": total["w"], "world_rank": rank,
+            "here": here["points"] if here else 0}
+
+
 def touch_group(chat_id: int, title: str | None, username: str | None, count_message: bool = True) -> None:
     hour = now() // 3600
     with _lock:
@@ -659,7 +670,7 @@ def most_active_groups(hours: int = 24, limit: int = 10):
 
 
 def game_leaderboard(chat_id: int, limit: int = 10):
-    return _all("SELECT name, points, wins FROM game_scores WHERE chat_id = ? AND (points > 0 OR wins > 0) "
+    return _all("SELECT user_id, name, points, wins FROM game_scores WHERE chat_id = ? AND (points > 0 OR wins > 0) "
                 "ORDER BY points DESC, wins DESC LIMIT ?", (chat_id, limit))
 
 

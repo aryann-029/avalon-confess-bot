@@ -73,5 +73,9 @@ if COMMUNITY_GROUP and not COMMUNITY_GROUP.startswith("@"):
 # Automatic database backup sent to the owner's DM every N hours (0 = off)
 BACKUP_EVERY_HOURS = int(os.getenv("BACKUP_EVERY_HOURS", "24"))
 
+# Game currency (rename freely)
+CURRENCY = os.getenv("CURRENCY", "Stardust")
+CURRENCY_EMOJI = os.getenv("CURRENCY_EMOJI", "✨")
+
 MIN_LEN = 10
 MAX_LEN = 1000

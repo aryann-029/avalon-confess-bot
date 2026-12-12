@@ -111,8 +111,13 @@ admin or `/setprivacy` → Disable so it can see guesses), then `/games`.
 | `/scramble [rounds]` | ✨ Starlight Scramble rounds on demand, +2 before the hint, +1 after |
 | (automatic) | 🌠 Falling stars: a scrambled word drops every 30–60 min in groups active in the last 2 h; fades after 10 min; +3. Admins: `/drops on/off` |
 | `/top` | 🏆 this group's leaderboard, with a 🌍 World button (in DMs: world) |
+| `/stardust` | your ✨ Stardust here and everywhere, and world rank |
 | `/groups` | 10 most active groups in the last 24 h (private groups are never named, except to the owner in DM) |
 | `/stopgame` | stop the current game (starter or group admin) |
+
+Wins earn **✨ Stardust** (rename with `CURRENCY` / `CURRENCY_EMOJI`): `/stardust` shows yours (here,
+everywhere, world rank). Leaderboards show players' names as Telegram links. Games, leaderboards and
+falling stars use original aurora picture cards from `assets/` (re-draw them with `tools/make_cards.py`).
 
 Guesses are checked against `assets/words.txt.gz` (~100k English words from Hunspell en_US, plus
 British spellings); answers come from hand-picked calm lists in `wordlists.py`.
