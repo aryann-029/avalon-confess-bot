@@ -89,6 +89,22 @@ async def respond(update, text: str, markup=None, **kwargs):
     kwargs.setdefault("link_preview_options", NO_PREVIEW)
     query = update.callback_query
     if query and query.message:
+        if query.message.photo:          # the banner card: change its caption in place
+            if len(text) <= 1024:
+                try:
+                    return await query.edit_message_caption(caption=text, reply_markup=markup,
+                                                            parse_mode=kwargs["parse_mode"])
+                except BadRequest as e:
+                    if "not modified" in str(e).lower():
+                        return None
+                except TelegramError:
+                    pass
+            try:                         # too long for a caption: replace the card with text
+                await query.message.delete()
+            except TelegramError:
+                pass
+            return await query.get_bot().send_message(update.effective_chat.id, text,
+                                                      reply_markup=markup, **kwargs)
         try:
             return await query.edit_message_text(text, reply_markup=markup, **kwargs)
         except BadRequest as e:

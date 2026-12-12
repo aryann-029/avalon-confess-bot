@@ -21,7 +21,8 @@ async def show_page(update: Update, offset: int | None, mood: str | None = None)
     total = db.approved_count(mood)
     if total == 0:
         where = f" in {moods.label(mood)}" if mood else ""
-        return await respond(update, f"📭 <b>No confessions{where} yet</b>\n\nBe the first one!",
+        return await respond(update, f"🌙 <b>It's quiet here{where}</b>\n\nNo confessions yet — "
+                                     f"yours could be the first.",
                              kb.empty_feed())
     offset = random.randrange(total) if offset is None else max(0, min(offset, total - 1))
     c = db.approved_at(offset, mood)

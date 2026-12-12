@@ -167,7 +167,7 @@ def _header(reply_to, confession, kind: str | None = None) -> str:
         return (f"💌 <b>Someone replied to your Confession #{confession['public_no']}</b>"
                 f"{' · ' + MEDIA_LABEL[kind] if kind else ''}\n"
                 f"<i>“{esc(shorten(confession['text'], 80))}”</i>\n\n")
-    return (what or "📩 <b>New anonymous message</b>") + "\n\n"
+    return (what or "💌 <b>Someone wrote to you</b>") + "\n\n"
 
 
 # ---------------------------------------------------------------- text messages
@@ -197,8 +197,8 @@ async def _deliver(update, context, text: str, recipient: int, reply_to, confess
             reply_markup=kb.cancel())
     if _rate_limited(uid, recipient):
         router.clear_state(context)
-        return await respond(update, "⏳ <b>Slow down</b>\n\nYou've sent a lot of messages to this "
-                                     "person. Try again later.", kb.home())
+        return await respond(update, "🕊 <b>Let's pause here</b>\n\nYou've sent a lot to this "
+                                     "person. Try again a little later.", kb.home())
     if reply_to is None and db.is_paused(recipient):
         router.clear_state(context)
         return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
@@ -227,8 +227,8 @@ async def _deliver(update, context, text: str, recipient: int, reply_to, confess
         return await respond(update, "😕 Couldn't deliver — they may have stopped the bot.",
                              kb.home())
     # Blocked senders see the normal confirmation, so they don't know they're blocked.
-    await respond(update, "✅ <b>Sent anonymously!</b>\n\n<i>Changed your mind? You can unsend it "
-                          "for the next 48 hours.</i>", kb.after_send(mid, again=not reply_to))
+    await respond(update, "🤍 <b>Sent anonymously</b>\n\n<i>Changed your mind? You can unsend it "
+                          "within 48 hours.</i>", kb.after_send(mid, again=not reply_to))
 
 
 # ---------------------------------------------------------------- photos & videos (with consent)
@@ -254,8 +254,8 @@ async def got_media(update: Update, context: ContextTypes.DEFAULT_TYPE, state):
     recipient, reply_to, confession = target
     uid = update.effective_user.id
     if _rate_limited(uid, recipient):
-        return await respond(update, "⏳ <b>Slow down</b>\n\nYou've sent a lot to this person. "
-                                     "Try again later.", kb.home())
+        return await respond(update, "🕊 <b>Let's pause here</b>\n\nYou've sent a lot to this person. "
+                                     "Try again a little later.", kb.home())
     if reply_to is None and db.is_paused(recipient):
         return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
 

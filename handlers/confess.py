@@ -30,7 +30,7 @@ def cooldown_left(user_id: int) -> int:
 async def confess_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     left = cooldown_left(update.effective_user.id)
     if left:
-        return await respond(update, f"⏳ <b>Slow down</b>\n\nYou can confess again in "
+        return await respond(update, f"🕊 <b>Rest a moment</b>\n\nYou can share again in "
                                      f"{math.ceil(left / 60)} min.", kb.home())
     router.set_state(context, "confess")
     await respond(update, texts.CONFESS_PROMPT.format(min=config.MIN_LEN, max=config.MAX_LEN),
@@ -54,14 +54,14 @@ async def got_confession(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
 
 
 async def _ask_mood(update, text: str):
-    await respond(update, f"{quote(text, 400)}\n\n🎭 <b>Pick a mood</b> for your confession:",
+    await respond(update, f"{quote(text, 400)}\n\n🎭 <b>How does it feel?</b>",
                   kb.pick_mood())
 
 
 async def _show_preview(update, text: str, mood: str | None):
     tag = f" · {moods.label(mood)}" if mood else ""
     await respond(update,
-                  f"👀 <b>Preview</b> — this is how it will look\n\n"
+                  f"👀 <b>Here's how it will look</b>\n\n"
                   f"🌙 <b>Confession #…</b>{tag}\n{quote(text)}\n"
                   f"🕊 <i>anonymous</i> {moods.hashtag(mood)}\n\n"
                   f"<i>{len(text)} characters · posted after a moderator reviews it</i>",
@@ -114,8 +114,8 @@ async def confirm_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"✍️ {logs.who(user.id)}\n\n{quote(text)}")
     await query.answer("Submitted!")
     await respond(update,
-                  f"✅ <b>Submitted!</b>\n\nA moderator will review it soon — I'll message you "
-                  f"when it's posted.\n\n<i>Confession ID {cid}</i>",
+                  f"🤍 <b>Thank you for sharing</b>\n\nIt's with a moderator now — I'll let you "
+                  f"know when it's posted.\n\n<i>Confession ID {cid}</i>",
                   kb.submitted())
 
 
@@ -151,7 +151,8 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await logs.send(context.bot, "mod", f"✅ <b>Approved</b> ID {c['id']} → #{no}\n"
                                             f"author {logs.who(c['user_id'])}\nby {mod}")
         await safe_send(context.bot, c["user_id"],
-                        f"🎉 <b>Your confession is live!</b>\n\nIt was posted as <b>#{no}</b>.",
+                        f"🌙 <b>Your confession is out in the world</b>\n\n"
+                        f"It was posted as <b>#{no}</b>. Be gentle with yourself.",
                         reply_markup=kb.view_post(post_url(post.message_id)))
 
     elif action == "no":
@@ -161,7 +162,8 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await logs.send(context.bot, "mod", f"❌ <b>Rejected</b> {label}\n"
                                             f"author {logs.who(c['user_id'])}\nby {mod}")
         await safe_send(context.bot, c["user_id"],
-                        "😕 <b>Your confession wasn't approved.</b>\n\nIt may have broken the /rules.")
+                        "🤍 <b>Your confession wasn't posted</b>\n\n"
+                        "It may not fit the /rules. You're welcome to write it again.")
 
     elif action == "ban":
         db.set_ban(c["user_id"], True)

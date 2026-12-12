@@ -223,6 +223,36 @@ async def run():
     W.groups[INBOX_LOG] = {"username": None, "members": 2, "admins": [1, 999]}
     check("clean groups pass", await logs.check_log_groups(W.bot) == [])
 
+
+    print("\n[calm UI]")
+    W.bot_data.pop("banner_id", None)
+    await W.cmd(88, core.start)
+    b = W.last()
+    check("/start shows the banner card", b[1] == "banner" and "Welcome to Avalon" in b[2])
+    check("main menu is compact (3 rows, 6 buttons)", len(b[3].rows) == 3 and len(b[3].cbs()) == 6)
+    check("home caption fits a photo caption", len(re.sub("<[^>]+>", "", b[2])) <= 1024)
+    check("home has no stats clutter", "posted" not in b[2] and "written" not in b[2])
+    await W.cmd(88, core.start)
+    check("banner uploaded once, then reused by file_id", W.bot_data.get("banner_id") == "BANNER_FILE_ID"
+          and W.sent[-1][4] == "BANNER_FILE_ID")
+    await W.click(88, "menu:more", core.menu_cb, on_banner=True)
+    check("More edits the same card", W.last()[1] == "edit" and "More" in W.last()[2]
+          and "menu:rules" in W.last()[3].cbs() and "https://t.me/AvalonChatGc" in W.last()[3].urls())
+    for key in ("rules", "help", "privacy"):
+        await W.click(88, f"menu:{key}", core.menu_cb, on_banner=True)
+        check(f"{key} fits on the card (edited in place)", W.last()[1] == "edit")
+    await W.click(88, "menu:mylink", core.menu_cb, on_banner=True)
+    check("my link screen on the card", "Your link" in W.last()[2])
+    n = len(W.sent)
+    async def edit_fail(**kw): raise __import__("telegram.error", fromlist=["x"]).BadRequest("too long")
+    u, q = W.cbq(88, "menu:help", on_banner=True); q.edit_message_caption = edit_fail
+    await core.menu_cb(u, W.ctx(88))
+    check("if a caption edit fails, screen still shows as text", W.sent[-1][0] == 88 and "How Avalon works" in W.sent[-1][2])
+    await W.click(88, "menu:home", core.menu_cb)
+    check("Home from a text screen brings the banner back", W.last()[1] == "banner")
+    all_screens = " ".join(v for k, v in vars(texts).items() if isinstance(v, str) and not k.startswith("__"))
+    check("gentle tone: no 'Slow down' / shouting", "Slow down" not in all_screens)
+
     print("\n[regression]")
     db._migrate()
     check("restart/migration never wipes names", db.get_user(A)["name"] == f"User {A}")

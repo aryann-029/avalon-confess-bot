@@ -7,27 +7,40 @@ from telegram import InlineKeyboardMarkup as Markup
 
 
 def home_btn():
-    return Btn("🏠 Menu", callback_data="menu:home")
+    return Btn("🌙 Home", callback_data="menu:home")
 
 
 def home():
     return Markup([[home_btn()]])
 
 
-def main_menu(channel_url: str | None = None):
-    rows = [
-        [Btn("🤫 Confess", callback_data="menu:confess"),
-         Btn("🔗 My link", callback_data="menu:mylink")],
-        [Btn("📖 Read confessions", callback_data="br:0")],
-        [Btn("🔍 Search", callback_data="menu:search"),
-         Btn("📂 My posts", callback_data="menu:mine")],
-        [Btn("📜 Rules", callback_data="menu:rules"),
-         Btn("❓ Help", callback_data="menu:help")],
-        [Btn("🔒 Privacy", callback_data="menu:privacy")],
-    ]
+def main_menu():
+    return Markup([
+        [Btn("🕊 Confess", callback_data="menu:confess"),
+         Btn("💌 My link", callback_data="menu:mylink")],
+        [Btn("📖 Read", callback_data="br:0"),
+         Btn("🔍 Search", callback_data="menu:search")],
+        [Btn("🗂 My posts", callback_data="menu:mine"),
+         Btn("✨ More", callback_data="menu:more")],
+    ])
+
+
+def more(channel_url: str | None, community_url: str | None):
+    rows = [[Btn("📜 Rules", callback_data="menu:rules"), Btn("❓ Help", callback_data="menu:help")],
+            [Btn("🔒 Privacy", callback_data="menu:privacy")]]
+    links = []
     if channel_url:
-        rows.append([Btn("📣 Open the channel", url=channel_url)])
+        links.append(Btn("📣 Channel", url=channel_url))
+    if community_url:
+        links.append(Btn("💬 Community", url=community_url))
+    if links:
+        rows.append(links)
+    rows.append([home_btn()])
     return Markup(rows)
+
+
+def back_more():
+    return Markup([[Btn("‹ Back", callback_data="menu:more"), home_btn()]])
 
 
 def cancel():

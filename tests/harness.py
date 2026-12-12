@@ -63,9 +63,16 @@ class World:
         import telegram.error as E
         if chat in self.dead: raise E.TelegramError("Forbidden: bot was blocked by the user")
         self.n += 1; self.sent.append((chat, kind, text or "", kw.get("reply_markup"), file_id))
-        return types.SimpleNamespace(message_id=self.n)
+        if kind == "photo" and not isinstance(file_id, str):      # banner upload (file object)
+            self.screens.append((chat, "banner", text or "", kw.get("reply_markup")))
+            file_id = "BANNER_FILE_ID"
+        elif kind == "photo" and file_id == "BANNER_FILE_ID":
+            self.screens.append((chat, "banner", text or "", kw.get("reply_markup")))
+        return types.SimpleNamespace(message_id=self.n, photo=[types.SimpleNamespace(file_id=file_id)])
     def ctx(self, uid, args=None):
-        c = self.ctxs.setdefault(uid, types.SimpleNamespace(user_data={}, bot=self.bot)); c.args = args; return c
+        self.bot_data = getattr(self, "bot_data", {})
+        c = self.ctxs.setdefault(uid, types.SimpleNamespace(user_data={}, bot=self.bot, bot_data=self.bot_data))
+        c.args = args; return c
     def user(self, uid, username="auto"):
         return types.SimpleNamespace(id=uid, is_bot=False, first_name=f"U{uid}", full_name=f"User {uid}",
                                      username=(f"user{uid}" if username == "auto" else username))
@@ -74,17 +81,21 @@ class World:
         m.photo = [types.SimpleNamespace(file_id=photo + "_small"), types.SimpleNamespace(file_id=photo)] if photo else []
         m.video = types.SimpleNamespace(file_id=video) if video else None
         async def rt(t, **kw): self.screens.append((uid, "new", t, kw.get("reply_markup")))
-        m.reply_text = rt; return m
+        m.reply_text = rt; m.delete = AsyncMock(); return m
     def upd(self, uid, text=None, chat_id=None, username="auto", **media):
         m = self._msg(uid, text, **media)
         return types.SimpleNamespace(effective_user=self.user(uid, username), effective_message=m, message=m,
                                      callback_query=None,
                                      effective_chat=types.SimpleNamespace(type="private", id=chat_id or uid))
-    def cbq(self, uid, data, username="auto"):
+    def cbq(self, uid, data, username="auto", on_banner=False):
         q = MagicMock(); q.data = data; q.from_user = self.user(uid, username); q.message = self._msg(uid)
+        if on_banner: q.message.photo = [types.SimpleNamespace(file_id="BANNER_FILE_ID")]
         q.message.text_html = "orig"; q.answer = AsyncMock(); q.edit_message_reply_markup = AsyncMock()
         async def edit(t, **kw): self.screens.append((uid, "edit", t, kw.get("reply_markup")))
         q.edit_message_text = edit
+        async def edit_cap(caption=None, **kw): self.screens.append((uid, "edit", caption, kw.get("reply_markup")))
+        q.edit_message_caption = edit_cap
+        q.get_bot = lambda: self.bot
         return types.SimpleNamespace(effective_user=q.from_user, effective_message=q.message, message=None,
                                      callback_query=q, effective_chat=types.SimpleNamespace(type="private", id=uid)), q
     async def gk(self, u, uid): await self.core.gatekeeper(u, self.ctx(uid))
@@ -92,8 +103,8 @@ class World:
         u = self.upd(uid, t); await self.gk(u, uid); await self.core.text_input(u, self.ctx(uid))
     async def media(self, uid, **media):
         u = self.upd(uid, **media); await self.gk(u, uid); await self.core.non_text(u, self.ctx(uid))
-    async def click(self, uid, data, fn, username="auto"):
-        u, q = self.cbq(uid, data, username); await self.gk(u, uid); await fn(u, self.ctx(uid)); return q
+    async def click(self, uid, data, fn, username="auto", on_banner=False):
+        u, q = self.cbq(uid, data, username, on_banner); await self.gk(u, uid); await fn(u, self.ctx(uid)); return q
     async def cmd(self, uid, fn, args=None, chat_id=None, username="auto"):
         u = self.upd(uid, chat_id=chat_id, username=username); await self.gk(u, uid); await fn(u, self.ctx(uid, args)); return u
     def last(self): return self.screens[-1]

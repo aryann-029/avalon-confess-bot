@@ -18,53 +18,53 @@ PRIVACY = (
 
 PRIVACY_DETAILS = (
     PRIVACY + "\n\n"
-    "📄 <b>What Avalon keeps, and who can see it</b>\n"
-    "• <b>Your Telegram account</b> (ID, username, display name) is stored so the bot can deliver "
-    "messages and replies, let you manage your posts, and make blocks and bans work.\n"
-    "• <b>Confessions, anonymous messages, photos and videos</b> are stored so they can be "
-    "delivered, replied to and unsent. Moderators read confessions before posting them.\n\n"
+    "📄 <b>What Avalon keeps</b>\n"
+    "• Your Telegram account (ID, username, name), so messages, replies, blocks and bans work\n"
+    "• Your confessions, messages, photos and videos, so they can be delivered, replied to "
+    "and unsent\n\n"
     "👤 <b>Who can see what</b>\n"
-    "• Other users: never who you are.\n"
-    "• Moderators: never who you are, and not your private messages.\n"
-    "• The Avalon owner: can see who sent what and review messages, photos and videos, "
-    "to keep the community safe and deal with abuse.\n\n"
-    "<i>Deleting a confession or unsending a message removes it from the channel or their chat; "
+    "• Other users: never who you are\n"
+    "• Moderators: never who you are, and not your private messages\n"
+    "• The Avalon owner: who sent what, and messages and media, to keep everyone safe\n\n"
+    "<i>Deleting or unsending removes it from the channel or their chat; "
     "the bot keeps its own record.</i>"
 )
 
 WELCOME = (
-    "🌙 <b>Avalon</b>\n"
-    "<i>Say what you can't say out loud.</i>\n\n"
-    "🤫 <b>Confess</b> — post anonymously to the Avalon channel\n"
-    "🔗 <b>My link</b> — let anyone send you anonymous messages\n"
-    "📖 <b>Read</b> — browse confessions by mood, reply to their authors anonymously\n\n"
-    "🔒 Your identity is hidden from other users and moderators."
+    "🌙 <b>Welcome to Avalon</b>\n"
+    "<i>a quiet place for unsaid words</i>\n\n"
+    "Set down what you've been carrying —\n"
+    "gently, and without a name.\n\n"
+    "🕊 <b>Confess</b> · share it with the night\n"
+    "💌 <b>My link</b> · let others reach you\n"
+    "📖 <b>Read</b> · you're not alone"
 )
+WELCOME_INBOX = "\n\n💌 <i>{n} message(s) have found you so far</i>"
+WELCOME_FOOT = "\n\n🔒 <i>Hidden from other users and moderators</i>"
+
+MORE = "✨ <b>More</b>\n\n<i>Everything else lives here.</i>"
 
 RULES = (
-    "📜 <b>Avalon rules</b>\n\n"
-    "1️⃣  No names, usernames, photos or details that identify real people\n"
-    "2️⃣  No harassment, bullying, threats or hate\n"
-    "3️⃣  No explicit sexual content\n"
-    "4️⃣  No phone numbers, addresses or other personal info\n"
-    "5️⃣  No spam, ads or links\n\n"
-    "Breaking a rule gets your post rejected or you banned.\n\n"
-    + PRIVACY + "\n<i>Details: /privacy</i>"
+    "📜 <b>A few gentle rules</b>\n\n"
+    "🤍 Be kind — no bullying, threats or hate\n"
+    "🙈 Keep others anonymous — no names or details\n"
+    "🔞 No explicit content\n"
+    "📵 No numbers, addresses or links\n"
+    "🚫 No spam or ads\n\n"
+    "<i>Posts that break these are declined; repeated harm leads to a ban.</i>\n\n"
+    "🔒 Hidden from other users and moderators · /privacy"
 )
 
 HELP = (
     "❓ <b>How Avalon works</b>\n\n"
-    "<b>🤫 Confessions</b>\n"
-    "Write a confession, pick a mood → a moderator reviews it → it's posted anonymously in the "
-    "channel. Readers can tap 💌 <b>Reply to author</b> to message the writer anonymously.\n"
-    "/confess · /latest · /random · /search · /mine · /delete\n\n"
-    "<b>🔗 Anonymous chats</b>\n"
-    "Share your link. Anyone who opens it can message you without you seeing who they are. "
-    "In a chat you can send text, share 📸 photos and 🎬 videos (only delivered if the other "
-    "person agrees), and use /link to show your Telegram profile if you want to. Reply, block "
-    "or report any message, and ↩️ unsend within 48 hours.\n"
-    "/mylink · /resetlink · /pause · /link\n\n"
-    "/rules · /privacy · /cancel"
+    "🕊 <b>Confess</b>\n"
+    "Write it, pick a mood, and after a gentle review it's posted anonymously. "
+    "Others can reply to you without knowing who you are.\n\n"
+    "💌 <b>Your link</b>\n"
+    "Share it anywhere — people can write to you without a name. Reply, block, report "
+    "or unsend anytime. Photos and videos only arrive if you say yes, and /link shares "
+    "your profile only if you choose.\n\n"
+    "<i>/confess · /latest · /mylink · /link · /privacy</i>"
 )
 
 COMMUNITY = (
@@ -74,42 +74,40 @@ COMMUNITY = (
 )
 
 CONFESS_PROMPT = (
-    "🤫 <b>New confession</b>\n\n"
-    "Type it below as one message ({min}–{max} characters).\n\n"
-    "💡 <i>Tips: no real names or details that identify someone — those get rejected.</i>"
+    "🕊 <b>Take a breath</b>\n\n"
+    "Write what's on your heart, in one message ({min}–{max} characters).\n\n"
+    "<i>Please keep others anonymous — no names or details that point to someone.</i>"
 )
 
 ANON_REPLY_NOTE = "💌 Send your message anonymously — they won't see who you are."
 
 CHAT_TIPS = (
-    "<i>You can send text, 📸 photos or 🎬 videos (delivered only if they agree to receive media), "
-    "or type /link to share your Telegram profile — only if you want to.</i>"
+    "<i>Text, a photo or a video (only delivered if they agree) — "
+    "or /link if you'd like to share your profile.</i>"
 )
 
-ANON_PROMPT = "✉️ <b>Anonymous message</b>\n\n" + ANON_REPLY_NOTE + "\n\n" + CHAT_TIPS
+ANON_PROMPT = "💌 <b>Write your message</b>\n\n" + ANON_REPLY_NOTE + "\n\n" + CHAT_TIPS
 
 MEDIA_CONSENT_PROMPT = (
     "📸 <b>Someone wants to share {what} with you anonymously.</b>\n\n"
     "Are you comfortable receiving media?\n\n"
-    "<i>Nothing is shown unless you say yes. You can stop media again anytime.</i>"
+    "<i>Nothing is shown unless you say yes, and you can stop it anytime.</i>"
 )
 
 MEDIA_WAITING = (
-    "📨 <b>Waiting for their OK</b>\n\n"
-    "Photos and videos are only delivered once they agree to receive media. "
-    "You'll get a message when they answer."
+    "🕊 <b>Waiting for their OK</b>\n\n"
+    "Photos and videos only arrive once they agree. I'll let you know when they answer."
 )
 
 LINK_NO_CHAT = (
-    "🔗 <b>No open chat</b>\n\n"
-    "Open someone's link, reply to a confession's author, or tap 💬 Reply on a message first — "
-    "then type /link."
+    "🔗 <b>No open chat yet</b>\n\n"
+    "Open someone's link, reply to a confession, or tap 💬 Reply on a message — then /link."
 )
 
 LINK_NO_USERNAME = (
-    "🔗 <b>No shareable profile</b>\n\n"
-    "You don't have a public Telegram username, so there's no profile link to share. "
-    "Set one in Telegram → Settings → Username, then try /link again."
+    "🔗 <b>No profile to share</b>\n\n"
+    "You don't have a public Telegram username, so there's no link to send. "
+    "Add one in Telegram → Settings → Username, then try /link again."
 )
 
 LINK_CONFIRM = (
@@ -120,10 +118,8 @@ LINK_CONFIRM = (
 CONFESS_ANON_LINE = "🕊 anonymous"
 
 MYLINK = (
-    "🔗 <b>Your anonymous link</b>\n\n"
+    "💌 <b>Your link</b>\n\n"
     "<code>{link}</code>\n\n"
-    "Share it on your story, bio or in groups. Anyone who opens it can message you, "
-    "and you'll never see who they are.\n\n"
-    "📬 Messages received: <b>{received}</b>\n"
-    "Inbox: {status}"
+    "Share it anywhere — people can write to you without a name.\n\n"
+    "📬 {received} received · inbox {status}"
 )

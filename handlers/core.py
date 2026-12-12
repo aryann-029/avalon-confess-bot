@@ -1,10 +1,12 @@
 """Step 1: home screen, help, rules, cancel, ban gatekeeper and the free-text router."""
 import html
 import logging
+import os
 import traceback
 
 from telegram import Update
 from telegram.constants import ChatType
+from telegram.error import TelegramError
 from telegram.ext import (ApplicationHandlerStop, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, TypeHandler, filters)
 
@@ -36,15 +38,43 @@ async def gatekeeper(update: Update, context: ContextTypes.DEFAULT_TYPE):
     raise ApplicationHandlerStop
 
 
+BANNER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "banner.jpg")
+
+
 @router.on_menu("home")
 async def home(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Home = the Avalon banner with a short caption. Menus then change this same card."""
     router.clear_state(context)
-    c = db.user_counts(update.effective_user.id)
-    text = texts.WELCOME
-    if c["confessions"] or c["received"]:
-        text += (f"\n\n📊 <b>You:</b> {c['posted']} posted · {c['confessions']} written · "
-                 f"{c['received']} messages received")
-    await respond(update, text, kb.main_menu(channel_url()))
+    received = db.user_counts(update.effective_user.id)["received"]
+    text = texts.WELCOME + (texts.WELCOME_INBOX.format(n=received) if received else "") + texts.WELCOME_FOOT
+    markup = kb.main_menu()
+    query = update.callback_query
+    if query and query.message and query.message.photo:
+        return await respond(update, text, markup)
+    if query and query.message:                  # leaving a text screen: swap it for the card
+        try:
+            await query.message.delete()
+        except TelegramError:
+            pass
+    banner = context.bot_data.get("banner_id")
+    try:
+        if banner:
+            sent = await context.bot.send_photo(update.effective_chat.id, banner, caption=text,
+                                                parse_mode=HTML, reply_markup=markup)
+        else:
+            with open(BANNER, "rb") as f:
+                sent = await context.bot.send_photo(update.effective_chat.id, f, caption=text,
+                                                    parse_mode=HTML, reply_markup=markup)
+            context.bot_data["banner_id"] = sent.photo[-1].file_id   # upload once, reuse after
+    except (TelegramError, OSError):
+        await context.bot.send_message(update.effective_chat.id, text, parse_mode=HTML,
+                                       reply_markup=markup)
+
+
+@router.on_menu("more")
+async def more(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    community = (f"https://t.me/{config.COMMUNITY_GROUP.lstrip('@')}" if config.COMMUNITY_GROUP else None)
+    await respond(update, texts.MORE, kb.more(channel_url(), community))
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -60,17 +90,17 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = texts.HELP
     if config.COMMUNITY_GROUP:
         text += "\n\n" + texts.COMMUNITY.format(group=config.COMMUNITY_GROUP)
-    await respond(update, text, kb.home())
+    await respond(update, text, kb.back_more())
 
 
 @router.on_menu("privacy")
 async def privacy_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await respond(update, texts.PRIVACY_DETAILS, kb.home())
+    await respond(update, texts.PRIVACY_DETAILS, kb.back_more())
 
 
 @router.on_menu("rules")
 async def rules_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await respond(update, texts.RULES, kb.home())
+    await respond(update, texts.RULES, kb.back_more())
 
 
 async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
