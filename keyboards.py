@@ -27,7 +27,7 @@ def main_menu():
 
 def more(channel_url: str | None, community_url: str | None):
     rows = [[Btn("📜 Rules", callback_data="menu:rules"), Btn("❓ Help", callback_data="menu:help")],
-            [Btn("🔒 Privacy", callback_data="menu:privacy")]]
+            [Btn("🔒 Privacy", callback_data="menu:privacy"), Btn("🎲 Group games", callback_data="menu:games")]]
     links = []
     if channel_url:
         links.append(Btn("📣 Channel", url=channel_url))

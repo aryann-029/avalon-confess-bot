@@ -64,7 +64,9 @@ HELP = (
     "Share it anywhere — people can write to you without a name. Reply, block, report "
     "or unsend anytime. Photos and videos only arrive if you say yes, and /link shares "
     "your profile only if you choose.\n\n"
-    "<i>/confess · /latest · /mylink · /link · /privacy</i>"
+    "🎲 <b>Group games</b>\n"
+    "Add Avalon to a group and type /games — Moonword, Starlight Scramble and Letter Chain.\n\n"
+    "<i>/confess · /latest · /mylink · /link · /games · /privacy</i>"
 )
 
 COMMUNITY = (

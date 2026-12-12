@@ -119,6 +119,35 @@ CREATE TABLE IF NOT EXISTS log_queue (
 CREATE INDEX IF NOT EXISTS idx_logq ON log_queue(status, next_try);
 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+
+-- groups the bot is in (for falling-star drops and /groups)
+CREATE TABLE IF NOT EXISTS groups (
+    chat_id     INTEGER PRIMARY KEY,
+    title       TEXT,
+    username    TEXT,
+    added_at    INTEGER NOT NULL,
+    last_active INTEGER,
+    drops_on    INTEGER NOT NULL DEFAULT 1,
+    next_drop   INTEGER,
+    left_at     INTEGER
+);
+-- messages per group per hour (only counts, never content)
+CREATE TABLE IF NOT EXISTS group_activity (
+    chat_id INTEGER NOT NULL,
+    hour    INTEGER NOT NULL,
+    count   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, hour)
+);
+
+-- group game leaderboard, separate per group
+CREATE TABLE IF NOT EXISTS game_scores (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    name    TEXT,
+    points  INTEGER NOT NULL DEFAULT 0,
+    wins    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, user_id)
+);
 CREATE INDEX IF NOT EXISTS idx_msg_pair ON messages(sender_id, recipient_id, created_at);
 
 CREATE TABLE IF NOT EXISTS blocks (
@@ -569,6 +598,69 @@ def log_queue_stats() -> dict:
 def revive_dead_logs() -> int:
     return _run("UPDATE log_queue SET status = 'pending', attempts = 0, next_try = ? WHERE status = 'dead'",
                 (now(),)).rowcount
+
+
+# ---------------------------------------------------------------- group games
+
+def add_game_points(chat_id: int, user_id: int, name: str, points: int, win: bool = False) -> None:
+    _run("INSERT INTO game_scores(chat_id, user_id, name, points, wins) VALUES (?, ?, ?, ?, ?) "
+         "ON CONFLICT(chat_id, user_id) DO UPDATE SET name = excluded.name, "
+         "points = points + excluded.points, wins = wins + excluded.wins",
+         (chat_id, user_id, name, points, int(win)))
+
+
+def world_leaderboard(limit: int = 10):
+    return _all("SELECT user_id, SUM(points) AS points, SUM(wins) AS wins, "
+                "(SELECT name FROM game_scores g2 WHERE g2.user_id = g.user_id ORDER BY rowid DESC LIMIT 1) AS name "
+                "FROM game_scores g GROUP BY user_id HAVING SUM(points) > 0 OR SUM(wins) > 0 "
+                "ORDER BY points DESC, wins DESC LIMIT ?", (limit,))
+
+
+def touch_group(chat_id: int, title: str | None, username: str | None, count_message: bool = True) -> None:
+    hour = now() // 3600
+    with _lock:
+        _conn.execute("INSERT OR IGNORE INTO groups(chat_id, added_at) VALUES (?, ?)", (chat_id, now()))
+        _conn.execute("UPDATE groups SET title = ?, username = ?, left_at = NULL"
+                      + (", last_active = ?" if count_message else "") + " WHERE chat_id = ?",
+                      (title, username, now(), chat_id) if count_message else (title, username, chat_id))
+        if count_message:
+            _conn.execute("INSERT INTO group_activity(chat_id, hour, count) VALUES (?, ?, 1) "
+                          "ON CONFLICT(chat_id, hour) DO UPDATE SET count = count + 1", (chat_id, hour))
+        _conn.commit()
+
+
+def group_left(chat_id: int) -> None:
+    _run("UPDATE groups SET left_at = ? WHERE chat_id = ?", (now(), chat_id))
+
+
+def get_group(chat_id: int):
+    return _one("SELECT * FROM groups WHERE chat_id = ?", (chat_id,))
+
+
+def set_drops(chat_id: int, on: bool) -> None:
+    _run("UPDATE groups SET drops_on = ?, next_drop = NULL WHERE chat_id = ?", (int(on), chat_id))
+
+
+def set_next_drop(chat_id: int, when: int) -> None:
+    _run("UPDATE groups SET next_drop = ? WHERE chat_id = ?", (when, chat_id))
+
+
+def groups_for_drops(active_since: int):
+    """Groups with drops on, bot still inside, and someone talking recently."""
+    return _all("SELECT * FROM groups WHERE drops_on = 1 AND left_at IS NULL AND last_active >= ?",
+                (active_since,))
+
+
+def most_active_groups(hours: int = 24, limit: int = 10):
+    since = now() // 3600 - hours
+    return _all("SELECT g.chat_id, g.title, g.username, SUM(a.count) AS messages FROM group_activity a "
+                "JOIN groups g ON g.chat_id = a.chat_id WHERE a.hour > ? AND g.left_at IS NULL "
+                "GROUP BY a.chat_id ORDER BY messages DESC LIMIT ?", (since, limit))
+
+
+def game_leaderboard(chat_id: int, limit: int = 10):
+    return _all("SELECT name, points, wins FROM game_scores WHERE chat_id = ? AND (points > 0 OR wins > 0) "
+                "ORDER BY points DESC, wins DESC LIMIT ?", (chat_id, limit))
 
 
 # ---------------------------------------------------------------- meta + backups

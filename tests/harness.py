@@ -16,7 +16,7 @@ def setup(db_path, old_schema_sql=None, **env):
         def __init__(self, rows): self.rows = rows
         def cbs(self): return [b.cb for r in self.rows for b in r]
         def urls(self): return [b.url for r in self.rows for b in r if b.url]
-    for n in ["Update","BotCommand","BotCommandScopeAllPrivateChats","LinkPreviewOptions"]: setattr(tg, n, MagicMock())
+    for n in ["Update","BotCommand","BotCommandScopeAllPrivateChats","BotCommandScopeAllGroupChats","LinkPreviewOptions"]: setattr(tg, n, MagicMock())
     tg.InlineKeyboardButton, tg.InlineKeyboardMarkup = Btn, Markup
     const = types.ModuleType("telegram.constants")
     const.ParseMode = types.SimpleNamespace(HTML="HTML"); const.ChatType = types.SimpleNamespace(PRIVATE="private")
@@ -30,7 +30,7 @@ def setup(db_path, old_schema_sql=None, **env):
     ext = types.ModuleType("telegram.ext")
     class Stop(Exception): pass
     ext.ApplicationHandlerStop = Stop
-    for n in ["CallbackQueryHandler","CommandHandler","MessageHandler","TypeHandler","Application","filters"]:
+    for n in ["CallbackQueryHandler","CommandHandler","MessageHandler","TypeHandler","Application","filters","ChatMemberHandler"]:
         setattr(ext, n, MagicMock())
     ext.ContextTypes = types.SimpleNamespace(DEFAULT_TYPE=object)
     sys.modules.update({"telegram": tg, "telegram.constants": const, "telegram.error": err, "telegram.ext": ext})
@@ -44,6 +44,8 @@ class World:
         self.dead = set()          # chats that refuse messages (stopped bot / bot removed)
         self.groups = {}           # chat_id -> dict(username, members, admins)
         self.documents = []        # (chat, filename, bytes, caption)
+        self.group_admins = {}     # chat_id -> {user ids}
+        self.chat_datas = {}       # chat_id -> chat_data dict (shared by everyone in that chat)
         w = self
         class Bot:
             username = "AvalonConfessBot"
@@ -63,7 +65,8 @@ class World:
             async def get_chat_administrators(self, chat):
                 return [types.SimpleNamespace(user=types.SimpleNamespace(id=i))
                         for i in w.groups.get(chat, {}).get("admins", [1, 999])]
-            async def get_chat_member(self, chat, uid): return types.SimpleNamespace(status="member")
+            async def get_chat_member(self, chat, uid):
+                return types.SimpleNamespace(status="administrator" if uid in w.group_admins.get(chat, ()) else "member")
         self.bot = Bot()
     def _out(self, chat, kind, text, kw, file_id=None):
         import telegram.error as E
@@ -118,6 +121,24 @@ class World:
         u, q = self.cbq(uid, data, username, on_banner); await self.gk(u, uid); await fn(u, self.ctx(uid)); return q
     async def cmd(self, uid, fn, args=None, chat_id=None, username="auto"):
         u = self.upd(uid, chat_id=chat_id, username=username); await self.gk(u, uid); await fn(u, self.ctx(uid, args)); return u
+    # ---- group chats
+    def gctx(self, uid, chat, args=None):
+        c = self.ctx(uid, args)
+        c.chat_data = self.chat_datas.setdefault(chat, {})
+        return c
+    def gupd(self, uid, chat, text=None):
+        m = self._msg(uid, text)
+        return types.SimpleNamespace(effective_user=self.user(uid), effective_message=m, message=m, callback_query=None,
+                                     effective_chat=types.SimpleNamespace(type="supergroup", id=chat, title="Night Owls"))
+    async def gtext(self, uid, chat, text):
+        u = self.gupd(uid, chat, text); await self.gk(u, uid)
+        import handlers.games as G; await G.group_text(u, self.gctx(uid, chat))
+    async def gcmd(self, uid, chat, fn, args=None):
+        u = self.gupd(uid, chat); await self.gk(u, uid); await fn(u, self.gctx(uid, chat, args))
+    async def gclick(self, uid, chat, data, fn):
+        u, q = self.cbq(uid, data)
+        u.effective_chat = types.SimpleNamespace(type="supergroup", id=chat, title="Night Owls")
+        await self.gk(u, uid); await fn(u, self.gctx(uid, chat)); return q
     def last(self): return self.screens[-1]
     def to(self, chat): return [s for s in self.sent if s[0] == chat]
     def alert(self, q): return q.answer.call_args[0][0] if q.answer.call_args and q.answer.call_args[0] else ""

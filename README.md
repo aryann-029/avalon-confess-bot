@@ -60,7 +60,8 @@ db.py                SQLite tables + all queries
 texts.py             all user-facing text (edit the bot's voice here)
 keyboards.py         all inline buttons
 utils.py             formatting, in-place screens, safe send/delete helpers
-logs.py              moderator log chats
+logs.py              owner-only log chats
+wordlists.py         game words + dictionary
 handlers/
   router.py          lets modules plug into the menu, /start links and text input
   core.py            step 1 – /start, menu, /help, /rules, /cancel, /id, ban gatekeeper
@@ -68,6 +69,8 @@ handlers/
   browse.py          step 3 – /random, /latest, /search, /mine, /delete
   anon.py            step 4 – /mylink, /resetlink, /pause, anonymous messages & replies
   admin.py           step 5 – /stats, /ban, /unban
+  owner.py           owner-only tools, backups
+  games.py           step 6 – group games, falling stars, /top, /groups
 ```
 
 The git history has one commit per step, so you can read the project in the order it was built.
@@ -95,6 +98,26 @@ The git history has one commit per step, so you can read the project in the orde
    The `Chat ID` (starts with `-100`) is your `ADMIN_CHAT_ID`. DM the bot `/id` to get your own
    user ID for `ADMIN_IDS`.
 4. **Variables** — copy `.env.example` to `.env` and fill it in.
+
+## Group games
+
+Add the bot to a group (in @BotFather: `/setjoingroups` → Enable, and either make the bot a group
+admin or `/setprivacy` → Disable so it can see guesses), then `/games`.
+
+| Command | What |
+|---|---|
+| `/moonword` `/moon` `/word` (`4` or `5`) | 🌙 Wordle-style, the whole group guesses, 6 tries each, +4/+5 |
+| `/chain [seconds]` | 🔗 Letter Chain: lobby → turns, words start with the last letter, timeouts knock you out, +1 per word, +3 winner |
+| `/scramble [rounds]` | ✨ Starlight Scramble rounds on demand, +2 before the hint, +1 after |
+| (automatic) | 🌠 Falling stars: a scrambled word drops every 30–60 min in groups active in the last 2 h; fades after 10 min; +3. Admins: `/drops on/off` |
+| `/top` | 🏆 this group's leaderboard, with a 🌍 World button (in DMs: world) |
+| `/groups` | 10 most active groups in the last 24 h (private groups are never named, except to the owner in DM) |
+| `/stopgame` | stop the current game (starter or group admin) |
+
+Guesses are checked against `assets/words.txt.gz` (~100k English words from Hunspell en_US, plus
+British spellings); answers come from hand-picked calm lists in `wordlists.py`.
+Only message *counts* per group per hour are stored (for `/groups` and drops), never content.
+Games never write to the owner logs.
 
 ## Backups
 
