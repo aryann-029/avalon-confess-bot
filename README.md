@@ -26,7 +26,7 @@ Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
 
 | Who | Sees |
 |---|---|
-| **Owner** (`OWNER_ID`) | Everything, in 4 private log groups: who sent every message (name, @username, ID), recipient, conversation ID, full text, the actual photos/videos, consent, /link, blocks, reports, moderation. Owner-only commands: `/whois`, `/convo`, `/checklogs`, `/logqueue` (answer only in your DM with the bot or inside the log groups). |
+| **Owner** (`OWNER_ID`) | Everything, in 4 private log groups: who sent every message (name, @username, ID), recipient, conversation ID, full text, the actual photos/videos, consent, /link, blocks, reports, moderation. Owner-only commands: `/botstats`, `/backup`, `/whois`, `/convo`, `/checklogs`, `/logqueue` (answer only in your DM with the bot or inside the log groups). |
 | **Moderators** (`MOD_IDS`) | Mod group only: confession text with IDs like `c42`/`m17`, approve/reject/ban. Never identities; never private chats (unless the owner sets `MODS_SEE_REPORTED_MESSAGES=true`, and even then without identities). |
 | **Users** | Never anyone else's identity (unless that person chooses `/link`). |
 
@@ -76,7 +76,7 @@ The git history has one commit per step, so you can read the project in the orde
 
 | Users | | Moderators (in the admin group or DM) | |
 |---|---|---|---|
-| `/start` | menu | `/stats` | numbers |
+| `/start` | menu (also `/ping` to check the bot is awake) | `/stats` | numbers |
 | `/confess` | new confession | `/ban c42` | ban author of confession ID 42 |
 | `/random` `/latest` | read | `/ban m17` | ban sender of message m17 (owner can also use a user ID) |
 | `/search word` | search | `/unban c42` | undo |
@@ -95,6 +95,14 @@ The git history has one commit per step, so you can read the project in the orde
    The `Chat ID` (starts with `-100`) is your `ADMIN_CHAT_ID`. DM the bot `/id` to get your own
    user ID for `ADMIN_IDS`.
 4. **Variables** — copy `.env.example` to `.env` and fill it in.
+
+## Backups
+
+Railway only backs up volumes on the Pro plan, so the bot backs itself up: every
+`BACKUP_EVERY_HOURS` hours (default 24) it sends a consistent copy of the database to the
+owner's private chat, and `/backup` sends one on demand. To restore, upload the `.db` file to
+the volume at `DB_PATH` (e.g. `/data/avalon.db`) and restart. The file contains everything —
+keep it private.
 
 ## Tests
 

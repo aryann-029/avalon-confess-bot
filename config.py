@@ -70,5 +70,8 @@ COMMUNITY_GROUP = os.getenv("COMMUNITY_GROUP", "").strip()
 if COMMUNITY_GROUP and not COMMUNITY_GROUP.startswith("@"):
     COMMUNITY_GROUP = "@" + COMMUNITY_GROUP
 
+# Automatic database backup sent to the owner's DM every N hours (0 = off)
+BACKUP_EVERY_HOURS = int(os.getenv("BACKUP_EVERY_HOURS", "24"))
+
 MIN_LEN = 10
 MAX_LEN = 1000

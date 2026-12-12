@@ -27,6 +27,7 @@ COMMANDS = [
     ("pause", "Pause or resume your inbox"),
     ("link", "Share your Telegram profile with your chat partner"),
     ("privacy", "How your privacy is protected"),
+    ("ping", "Check that Avalon is awake"),
     ("help", "All commands"),
     ("rules", "Rules"),
     ("cancel", "Cancel what you are doing"),
@@ -46,6 +47,7 @@ async def post_init(app: Application):
     log.info("Owner configured: %s · moderators: %d", "yes" if config.OWNER_ID else "NO",
              len(config.ADMIN_IDS - {config.OWNER_ID}))
     app.bot_data["log_retry"] = asyncio.get_running_loop().create_task(logs.retry_loop(app.bot))
+    app.bot_data["backup"] = asyncio.get_running_loop().create_task(owner.backup_loop(app.bot))
     try:
         await owner.startup_check(app.bot)
     except Exception:
@@ -53,9 +55,10 @@ async def post_init(app: Application):
 
 
 async def post_shutdown(app: Application):
-    task = app.bot_data.get("log_retry")
-    if task:
-        task.cancel()
+    for key in ("log_retry", "backup"):
+        task = app.bot_data.get(key)
+        if task:
+            task.cancel()
 
 
 def main():

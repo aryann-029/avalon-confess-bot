@@ -111,6 +111,19 @@ async def id_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(text, parse_mode=HTML)
 
 
+async def ping_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Anyone: is the bot alive, and how fast is it answering?"""
+    import time
+    started = time.perf_counter()
+    msg = await update.effective_message.reply_text("🏓 …")
+    ms = (time.perf_counter() - started) * 1000
+    mood = "smooth as moonlight 🌙" if ms < 300 else "a little sleepy 🌫" if ms < 1000 else "slow right now 🐢"
+    try:
+        await msg.edit_text(f"🏓 <b>Pong!</b> · {ms:.0f} ms\n<i>Avalon is awake — {mood}</i>", parse_mode=HTML)
+    except TelegramError:
+        pass
+
+
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     router.clear_state(context)
     context.user_data.pop("draft", None)
@@ -183,6 +196,7 @@ def register(app):
     app.add_handler(CommandHandler("rules", rules_cmd, filters=PRIVATE))
     app.add_handler(CommandHandler("privacy", privacy_cmd, filters=PRIVATE))
     app.add_handler(CommandHandler("id", id_cmd))
+    app.add_handler(CommandHandler("ping", ping_cmd))
     app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POST & filters.Regex(r"^/id\b"), id_cmd))
     app.add_handler(CommandHandler("cancel", cancel, filters=PRIVATE))
     app.add_handler(CallbackQueryHandler(menu_cb, pattern=r"^menu:"))

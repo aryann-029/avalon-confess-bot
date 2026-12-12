@@ -43,12 +43,17 @@ class World:
         self.core = core; self.sent = []; self.screens = []; self.ctxs = {}; self.n = 1000
         self.dead = set()          # chats that refuse messages (stopped bot / bot removed)
         self.groups = {}           # chat_id -> dict(username, members, admins)
+        self.documents = []        # (chat, filename, bytes, caption)
         w = self
         class Bot:
             username = "AvalonConfessBot"
             async def send_message(self, chat, text, **kw): return w._out(chat, "text", text, kw)
             async def send_photo(self, chat, file_id, caption=None, **kw): return w._out(chat, "photo", caption, kw, file_id)
             async def send_video(self, chat, file_id, caption=None, **kw): return w._out(chat, "video", caption, kw, file_id)
+            async def send_document(self, chat, f, filename=None, caption=None, **kw):
+                data = f.read()
+                w.documents.append((chat, filename, data, caption))
+                return w._out(chat, "document", caption, kw)
             async def delete_message(self, chat, mid): w.sent.append((chat, "deleted", f"<deleted {mid}>", None, None))
             async def edit_message_text(self, *a, **k): pass
             async def get_me(self): return types.SimpleNamespace(id=999)
@@ -81,7 +86,12 @@ class World:
         m = MagicMock(); m.text = text; m.caption = caption
         m.photo = [types.SimpleNamespace(file_id=photo + "_small"), types.SimpleNamespace(file_id=photo)] if photo else []
         m.video = types.SimpleNamespace(file_id=video) if video else None
-        async def rt(t, **kw): self.screens.append((uid, "new", t, kw.get("reply_markup")))
+        async def rt(t, **kw):
+            self.screens.append((uid, "new", t, kw.get("reply_markup")))
+            sent = MagicMock()
+            async def edit_text(t2, **kw2): self.screens.append((uid, "edit", t2, kw2.get("reply_markup")))
+            sent.edit_text = edit_text
+            return sent
         m.reply_text = rt; m.delete = AsyncMock(); return m
     def upd(self, uid, text=None, chat_id=None, username="auto", **media):
         m = self._msg(uid, text, **media)

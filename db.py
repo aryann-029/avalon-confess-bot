@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS log_queue (
     last_error TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_logq ON log_queue(status, next_try);
+
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS idx_msg_pair ON messages(sender_id, recipient_id, created_at);
 
 CREATE TABLE IF NOT EXISTS blocks (
@@ -567,6 +569,53 @@ def log_queue_stats() -> dict:
 def revive_dead_logs() -> int:
     return _run("UPDATE log_queue SET status = 'pending', attempts = 0, next_try = ? WHERE status = 'dead'",
                 (now(),)).rowcount
+
+
+# ---------------------------------------------------------------- meta + backups
+
+def get_meta(key: str, default=None):
+    row = _one("SELECT value FROM meta WHERE key = ?", (key,))
+    return row["value"] if row else default
+
+
+def set_meta(key: str, value) -> None:
+    _run("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+         (key, str(value)))
+
+
+def snapshot(path: str) -> int:
+    """Consistent copy of the whole database (safe while the bot is running). Returns bytes."""
+    with _lock:
+        dest = sqlite3.connect(path)
+        _conn.backup(dest)
+        dest.close()
+    return os.path.getsize(path)
+
+
+def owner_stats() -> dict:
+    day, week = now() - 86400, now() - 7 * 86400
+    one = lambda sql, p=(): _one(sql, p)[0]
+    return {
+        "users": one("SELECT COUNT(*) FROM users"),
+        "new_24h": one("SELECT COUNT(*) FROM users WHERE joined_at >= ?", (day,)),
+        "active_24h": one("SELECT COUNT(*) FROM users WHERE last_seen >= ?", (day,)),
+        "active_7d": one("SELECT COUNT(*) FROM users WHERE last_seen >= ?", (week,)),
+        "banned": one("SELECT COUNT(*) FROM users WHERE banned = 1"),
+        "conf": {r["status"]: r["n"] for r in _all("SELECT status, COUNT(*) AS n FROM confessions GROUP BY status")},
+        "conf_24h": one("SELECT COUNT(*) FROM confessions WHERE created_at >= ?", (day,)),
+        "conf_reports": one("SELECT COUNT(*) FROM reports"),
+        "links": one("SELECT COUNT(*) FROM links WHERE active = 1"),
+        "conversations": one("SELECT COUNT(*) FROM conversations"),
+        "messages": one("SELECT COUNT(*) FROM messages"),
+        "messages_24h": one("SELECT COUNT(*) FROM messages WHERE created_at >= ?", (day,)),
+        "media": one("SELECT COUNT(*) FROM messages WHERE media_kind IS NOT NULL"),
+        "media_waiting": one("SELECT COUNT(*) FROM pending_media WHERE status = 'pending'"),
+        "media_declined": one("SELECT COUNT(*) FROM pending_media WHERE status = 'declined'"),
+        "msg_reports": one("SELECT COUNT(*) FROM messages WHERE reported = 1"),
+        "unsent": one("SELECT COUNT(*) FROM messages WHERE unsent = 1"),
+        "blocks": one("SELECT COUNT(*) FROM blocks"),
+        "db_bytes": os.path.getsize(config.DB_PATH) if os.path.exists(config.DB_PATH) else 0,
+    }
 
 
 # ---------------------------------------------------------------- stats

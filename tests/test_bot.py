@@ -265,6 +265,39 @@ async def run():
     await core.on_error(None, c)
     check("real bugs still reported with traceback", "real bug" in W.to(SYS_LOG)[-1][2])
 
+    print("\n[owner stats, backups, ping]")
+    for who_, chat, label in ((MOD, MOD, "moderator"), (A, A, "regular user"), (OWNER, MOD_GROUP, "owner in mod group")):
+        n, nd = len(W.screens), len(W.documents)
+        await W.cmd(who_, owner.botstats_cmd, chat_id=chat)
+        await W.cmd(who_, owner.backup_cmd, chat_id=chat)
+        check(f"/botstats and /backup: no answer, no file for {label}", len(W.screens) == n and len(W.documents) == nd)
+    await W.cmd(OWNER, owner.botstats_cmd)
+    st = W.last()[2]
+    check("/botstats shows users, confessions, chats, health",
+          all(k in st for k in ("Users", "Confessions", "Anonymous chats", "uptime", "database")))
+    check("/botstats numbers are real", f"<b>Users</b>  {db.owner_stats()['users']}" in st)
+    await W.cmd(OWNER, owner.backup_cmd, chat_id=SYS_LOG)
+    doc = W.documents[-1]
+    check("/backup file goes to the owner's DM only (even when asked in a log group)",
+          doc[0] == OWNER and all(d[0] == OWNER for d in W.documents))
+    import sqlite3 as _sq
+    bpath = os.path.join(tempfile.gettempdir(), "restored.db"); open(bpath, "wb").write(doc[2])
+    rc = _sq.connect(bpath)
+    check("backup is a complete, readable database",
+          rc.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == db.owner_stats()["messages"]
+          and rc.execute("PRAGMA integrity_check").fetchone()[0] == "ok")
+    rc.close()
+    check("last backup time recorded", float(db.get_meta("last_backup")) > time.time() - 60)
+    db.set_meta("last_backup", 0)
+    nd = len(W.documents)
+    task = asyncio.ensure_future(owner.backup_loop(W.bot)); await asyncio.sleep(0.05); task.cancel()
+    check("automatic backup sent when due", len(W.documents) == nd + 1 and W.documents[-1][0] == OWNER)
+    nd = len(W.documents)
+    task = asyncio.ensure_future(owner.backup_loop(W.bot)); await asyncio.sleep(0.05); task.cancel()
+    check("not sent again before it's due", len(W.documents) == nd)
+    await W.cmd(A, core.ping_cmd)
+    check("/ping works for everyone", "Pong" in W.last()[2] and "ms" in W.last()[2])
+
     print("\n[regression]")
     db._migrate()
     check("restart/migration never wipes names", db.get_user(A)["name"] == f"User {A}")
