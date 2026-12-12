@@ -52,9 +52,15 @@ async def post_init(app: Application):
         log.exception("Log-group startup check failed")
 
 
+async def post_shutdown(app: Application):
+    task = app.bot_data.get("log_retry")
+    if task:
+        task.cancel()
+
+
 def main():
     db.init()
-    app = Application.builder().token(config.BOT_TOKEN).post_init(post_init).build()
+    app = Application.builder().token(config.BOT_TOKEN).post_init(post_init).post_shutdown(post_shutdown).build()
     for module in MODULES:
         module.register(app)
     app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)

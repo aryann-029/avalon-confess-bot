@@ -6,7 +6,7 @@ import traceback
 
 from telegram import Update
 from telegram.constants import ChatType
-from telegram.error import TelegramError
+from telegram.error import NetworkError, TelegramError
 from telegram.ext import (ApplicationHandlerStop, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, TypeHandler, filters)
 
@@ -153,9 +153,23 @@ async def non_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("✍️ Please send text here.")
 
 
+_net_errors: list[float] = []
+
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
-    log.error("Unhandled error", exc_info=context.error)
     err = context.error
+    if isinstance(err, NetworkError):
+        # Telegram connection blips (Bad Gateway, timeouts). The bot retries by itself, so
+        # these don't go to System Logs — unless they keep happening (a real outage).
+        import time
+        now = time.time()
+        _net_errors[:] = [t for t in _net_errors if now - t < 600] + [now]
+        log.warning("Telegram network blip: %s", err)
+        if len(_net_errors) == 10:
+            await logs.send(context.bot, "system", "⚠️ <b>Telegram connection trouble</b>\n"
+                                                   "10 network errors in 10 minutes — the bot keeps retrying.")
+        return
+    log.error("Unhandled error", exc_info=err)
     tb = "".join(traceback.format_exception(type(err), err, err.__traceback__))[-1500:]
     await logs.send(context.bot, "system",
                     f"⚠️ <b>Error:</b> {html.escape(type(err).__name__)}: "

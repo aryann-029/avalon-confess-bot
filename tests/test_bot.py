@@ -253,6 +253,18 @@ async def run():
     all_screens = " ".join(v for k, v in vars(texts).items() if isinstance(v, str) and not k.startswith("__"))
     check("gentle tone: no 'Slow down' / shouting", "Slow down" not in all_screens)
 
+    print("\n[error noise]")
+    import telegram.error as E
+    n = len(W.to(SYS_LOG))
+    c = W.ctx(1); c.error = E.NetworkError("Bad Gateway")
+    for _ in range(3): await core.on_error(None, c)
+    check("network blips don't spam System Logs", len(W.to(SYS_LOG)) == n)
+    for _ in range(7): await core.on_error(None, c)
+    check("but a real outage (10 in 10 min) is reported once", len(W.to(SYS_LOG)) == n + 1)
+    c.error = ValueError("real bug")
+    await core.on_error(None, c)
+    check("real bugs still reported with traceback", "real bug" in W.to(SYS_LOG)[-1][2])
+
     print("\n[regression]")
     db._migrate()
     check("restart/migration never wipes names", db.get_user(A)["name"] == f"User {A}")
