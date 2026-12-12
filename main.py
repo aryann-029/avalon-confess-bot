@@ -22,6 +22,8 @@ COMMANDS = [
     ("mylink", "Your anonymous message link"),
     ("resetlink", "New link (old one stops working)"),
     ("pause", "Pause or resume your inbox"),
+    ("link", "Share your Telegram profile with your chat partner"),
+    ("privacy", "How your privacy is protected"),
     ("help", "All commands"),
     ("rules", "Rules"),
     ("cancel", "Cancel what you are doing"),

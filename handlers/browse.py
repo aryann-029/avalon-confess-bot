@@ -121,7 +121,7 @@ async def delete_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await remove_from_channel(context.bot, c)
     db.set_status(c["id"], "deleted")
     await logs.send(context.bot, "confessions",
-                    f"🗑 <b>Deleted by author</b> · {label} (ID {c['id']})\n👤 {logs.who(c['user_id'])}")
+                    f"🗑 <b>Deleted by author</b> · {label} (ID {c['id']})\n✍️ {logs.ref_html(c['user_id'])}")
     await query.answer("🗑 Deleted")
     await mine_cmd(update, context)
 

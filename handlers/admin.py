@@ -1,10 +1,10 @@
-"""Step 5: moderator tools — /stats, /ban, /unban, /whois and the 'Ban sender' button.
+"""Step 5: moderator tools — /stats, /ban, /unban and the 'Ban sender' button.
 
-The mod group never shows who anyone is; identities only appear in the log groups
-(owner only). Refer to people by what you see:
-  c42  -> author of confession ID 42
-  m17  -> sender of anonymous message m17
-  123456789 -> a Telegram user ID (shown in the logs)
+No moderator tool reveals who anyone is (there is no /whois). Refer to people by what
+you see in the mod group and logs; the bot looks up the account internally:
+  c42         -> author of confession ID 42
+  m17         -> sender of anonymous message m17
+  u-3f9a2c1b  -> the anonymous user code shown in the logs
 """
 from telegram import Update
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
@@ -14,7 +14,7 @@ import db
 import logs
 from utils import esc, mark_done
 
-USAGE = "Usage: /ban c42 (confession ID), /ban m17 (message) or /ban 123456789 (user ID)"
+USAGE = "Usage: /ban c42 (confession ID), /ban m17 (message) or /ban u-3f9a2c1b (code from the logs)"
 
 
 def _is_admin(update: Update) -> bool:
@@ -23,8 +23,8 @@ def _is_admin(update: Update) -> bool:
 
 def _resolve(ref: str) -> int | None:
     ref = ref.lower().lstrip("#")
-    if ref.isdigit():
-        return int(ref)
+    if ref.startswith("u-"):
+        return next((uid for uid in db.all_user_ids() if logs.ref(uid) == ref), None)
     if len(ref) < 2 or not ref[1:].isdigit():
         return None
     if ref[0] == "c":
@@ -50,8 +50,8 @@ async def _set_ban(update: Update, context: ContextTypes.DEFAULT_TYPE, banned: b
     action = "🔨 Banned" if banned else "✅ Unbanned"
     # reply in the chat without identity (mods may be here); full details go to the mod log
     await update.effective_message.reply_text(f"{action} the person behind {context.args[0]}.")
-    await logs.send(context.bot, "mod", f"{action} {logs.who(user_id)} (via {esc(context.args[0])})\n"
-                                        f"by {logs.who_tg(update.effective_user)}")
+    await logs.send(context.bot, "mod", f"{action} {logs.ref_html(user_id)} (via {esc(context.args[0])})\n"
+                                        f"by mod {esc(update.effective_user.first_name)}")
 
 
 async def ban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -60,20 +60,6 @@ async def ban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def unban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _set_ban(update, context, False)
-
-
-async def whois_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Reveals identity, so it only works inside the log chats (owner only), never the mod group."""
-    if not _is_admin(update):
-        return
-    if update.effective_chat.id not in {c for c in config.LOG_TARGETS.values() if c}:
-        return await update.effective_message.reply_text("🔒 /whois only works in the log groups.")
-    user_id = _resolve(context.args[0]) if context.args else None
-    if user_id is None:
-        return await update.effective_message.reply_text("Usage: /whois c42 or /whois m17")
-    status = "🚫 banned" if db.is_banned(user_id) else "✅ active"
-    await update.effective_message.reply_text(f"👤 {logs.who(user_id)}\nStatus: {status}",
-                                              parse_mode="HTML")
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -106,12 +92,12 @@ async def ban_sender_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer("🔨 Sender banned.")
     await mark_done(query, f"🔨 Sender banned by {esc(query.from_user.first_name)}")
     await logs.send(context.bot, "mod", f"🔨 <b>Banned</b> sender of m{m['id']}: "
-                                        f"{logs.who(m['sender_id'])}\nby {logs.who_tg(query.from_user)}")
+                                        f"{logs.ref_html(m['sender_id'])}\n"
+                                        f"by mod {esc(query.from_user.first_name)}")
 
 
 def register(app):
     app.add_handler(CommandHandler("ban", ban_cmd))
     app.add_handler(CommandHandler("unban", unban_cmd))
     app.add_handler(CommandHandler("stats", stats_cmd))
-    app.add_handler(CommandHandler("whois", whois_cmd))
     app.add_handler(CallbackQueryHandler(ban_sender_cb, pattern=r"^adm:banm:\d+$"))

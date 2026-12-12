@@ -1,5 +1,15 @@
-"""Step 4: personal anonymous links (/mylink). Anyone who opens t.me/<bot>?start=<code>
-can message the link owner anonymously; the owner can reply, block or report."""
+"""Step 4: anonymous conversations.
+
+* /mylink — personal link; anyone who opens t.me/<bot>?start=<code> can message the owner.
+* 💌 Reply to author — message the writer of a confession (deep link cr-<id> or reader button).
+* Text, plus photos/videos with consent: media is held until the recipient taps "Yes", per
+  conversation (= the pair of users). Either side can stop media again at any time.
+* /link — voluntarily share your own Telegram profile with the person you're talking to.
+* Reply, block, report and unsend on every message.
+
+Privacy: logs get metadata only (message number, type, status) — never text, media or who.
+Callback buttons carry message/request numbers only, never Telegram user IDs.
+"""
 from telegram import Update
 from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes, filters
@@ -10,11 +20,20 @@ import keyboards as kb
 import logs
 import texts
 from handlers import router
-from utils import esc, quote, respond, safe_send, shorten
+from utils import HTML, esc, quote, respond, safe_send, shorten
+
+UNSEND_WINDOW = 48 * 3600        # Telegram only lets bots delete messages for 48 hours
+MEDIA_REQUEST_TTL = 24 * 3600    # unanswered media requests expire after a day
+MEDIA_LABEL = {"photo": "📸 photo", "video": "🎬 video"}
 
 
 def _link(context, code: str) -> str:
     return f"https://t.me/{context.bot.username}?start={code}"
+
+
+def _set_peer(context, peer_id: int) -> None:
+    """Remember who this user is currently talking to (for /link). Stored in memory only."""
+    context.user_data["peer"] = peer_id
 
 
 # ---------------------------------------------------------------- link owner
@@ -54,7 +73,7 @@ async def inbox_settings_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await mylink_cmd(update, context)
 
 
-# ---------------------------------------------------------------- sender opens a link
+# ---------------------------------------------------------------- opening a conversation
 
 @router.on_deep_link
 async def open_link(update: Update, context: ContextTypes.DEFAULT_TYPE, code: str):
@@ -73,14 +92,13 @@ async def open_link(update: Update, context: ContextTypes.DEFAULT_TYPE, code: st
 async def _start_writing(update, context, owner: int, confession=None):
     if db.is_paused(owner):
         return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
+    _set_peer(context, owner)
     if confession:
         router.set_state(context, "anon", owner, confession["id"])
         return await respond(update,
                              f"💌 <b>Reply to the author of Confession #{confession['public_no']}</b>\n"
                              f"{quote(confession['text'], 300)}\n"
-                             "Type your message. They won't see who you are.\n\n"
-                             "<i>Be kind — they can block and report you, and the Avalon admin "
-                             "can see who sent it.</i>", kb.cancel())
+                             f"{texts.ANON_REPLY_NOTE}\n\n{texts.CHAT_TIPS}", kb.cancel())
     router.set_state(context, "anon", owner)
     await respond(update, texts.ANON_PROMPT, kb.cancel())
 
@@ -110,6 +128,39 @@ async def again_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _start_writing(update, context, m["recipient_id"], confession=c)
 
 
+def _target(update, context, state):
+    """Who is this user writing to right now? -> (recipient, reply_to_row, confession_row) or None."""
+    name, *args = state
+    if name == "anon":
+        owner, *rest = args
+        return owner, None, (db.get_confession(rest[0]) if rest and rest[0] else None)
+    if name == "reply":
+        original = db.get_message(args[0])
+        if original and original["recipient_id"] == update.effective_user.id and not original["unsent"]:
+            return original["sender_id"], original, None
+    return None
+
+
+def _rate_limited(uid: int, recipient: int) -> bool:
+    since = db.now() - 3600
+    return (db.count_recent_messages(uid, recipient, since) +
+            db.count_recent_pending(uid, recipient, since)) >= config.ANON_PER_HOUR
+
+
+def _header(reply_to, confession, kind: str | None = None) -> str:
+    what = {"photo": "📸 <b>Anonymous photo</b>", "video": "🎬 <b>Anonymous video</b>"}.get(kind)
+    if reply_to:
+        return (f"💬 <b>New reply</b>{' · ' + MEDIA_LABEL[kind] if kind else ''}\n"
+                f"<i>to: “{esc(shorten(reply_to['text'] or MEDIA_LABEL.get(reply_to['media_kind'], ''), 80))}”</i>\n\n")
+    if confession:
+        return (f"💌 <b>Someone replied to your Confession #{confession['public_no']}</b>"
+                f"{' · ' + MEDIA_LABEL[kind] if kind else ''}\n"
+                f"<i>“{esc(shorten(confession['text'], 80))}”</i>\n\n")
+    return (what or "📩 <b>New anonymous message</b>") + "\n\n"
+
+
+# ---------------------------------------------------------------- text messages
+
 @router.on_state("anon")
 async def got_anon(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str, owner: int,
                    confession_id: int | None = None):
@@ -120,7 +171,7 @@ async def got_anon(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str
 @router.on_state("reply")
 async def got_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str, mid: int):
     original = db.get_message(mid)
-    if not original or original["recipient_id"] != update.effective_user.id:
+    if not original or original["recipient_id"] != update.effective_user.id or original["unsent"]:
         router.clear_state(context)
         return await update.message.reply_text("This conversation is no longer available.")
     await _deliver(update, context, text, recipient=original["sender_id"], reply_to=original)
@@ -133,7 +184,7 @@ async def _deliver(update, context, text: str, recipient: int, reply_to, confess
         return await update.message.reply_text(
             f"Too long ({len(text)}/{config.MAX_LEN}). Shorten it and send again.",
             reply_markup=kb.cancel())
-    if db.count_recent_messages(uid, recipient, db.now() - 3600) >= config.ANON_PER_HOUR:
+    if _rate_limited(uid, recipient):
         router.clear_state(context)
         return await respond(update, "⏳ <b>Slow down</b>\n\nYou've sent a lot of messages to this "
                                      "person. Try again later.", kb.home())
@@ -142,33 +193,25 @@ async def _deliver(update, context, text: str, recipient: int, reply_to, confess
         return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
 
     router.clear_state(context)
+    _set_peer(context, recipient)
     mid = db.add_message(uid, recipient, text, reply_to["id"] if reply_to else None,
                          confession["id"] if confession else None)
     blocked = db.is_blocked(recipient, uid)
 
-    status = "🚫 blocked — not delivered" if blocked else "delivered"
+    status = "blocked — not delivered" if blocked else "delivered"
     if not blocked:
-        if reply_to:
-            header = f"💬 <b>New reply</b>\n<i>to: “{esc(shorten(reply_to['text'], 80))}”</i>\n\n"
-        elif confession:
-            header = (f"💌 <b>Someone replied to your Confession #{confession['public_no']}</b>\n"
-                      f"<i>“{esc(shorten(confession['text'], 80))}”</i>\n\n")
-        else:
-            header = "📩 <b>New anonymous message</b>\n\n"
-        sent = await safe_send(context.bot, recipient, header + quote(text),
+        sent = await safe_send(context.bot, recipient, _header(reply_to, confession) + quote(text),
                                reply_markup=kb.inbox(mid))
         if sent:
             db.set_delivered(mid, sent.message_id)
         else:
-            status = "⚠️ failed — recipient stopped the bot"
+            status = "failed — recipient stopped the bot"
 
     kind = ("Reply" if reply_to else
             f"Reply to Confession #{confession['public_no']}" if confession else "Anonymous message")
-    await logs.send(context.bot, "inbox",
-                    f"📩 <b>{kind}</b> · m{mid} · {status}\n"
-                    f"from {logs.who(uid)}\nto {logs.who(recipient)}\n\n{quote(text)}")
+    await logs.send(context.bot, "inbox", f"📩 <b>{kind}</b> · m{mid} · text · {status}")
 
-    if status.startswith("⚠️"):
+    if status.startswith("failed"):
         return await respond(update, "😕 Couldn't deliver — they may have stopped the bot.",
                              kb.home())
     # Blocked senders see the normal confirmation, so they don't know they're blocked.
@@ -176,8 +219,192 @@ async def _deliver(update, context, text: str, recipient: int, reply_to, confess
                           "for the next 48 hours.</i>", kb.after_send(mid, again=not reply_to))
 
 
-UNSEND_WINDOW = 48 * 3600   # Telegram only lets bots delete messages for 48 hours
+# ---------------------------------------------------------------- photos & videos (with consent)
 
+@router.on_media
+async def got_media(update: Update, context: ContextTypes.DEFAULT_TYPE, state):
+    msg = update.message
+    if msg.photo:
+        kind, file_id = "photo", msg.photo[-1].file_id
+    elif msg.video:
+        kind, file_id = "video", msg.video.file_id
+    else:
+        return await msg.reply_text("✍️ You can send text, photos and videos.")
+    caption = (msg.caption or "").strip()
+    if len(caption) > config.MAX_LEN:
+        return await msg.reply_text(f"Caption too long ({len(caption)}/{config.MAX_LEN}).",
+                                    reply_markup=kb.cancel())
+
+    target = _target(update, context, state)
+    router.clear_state(context)
+    if not target:
+        return await msg.reply_text("This conversation is no longer available.")
+    recipient, reply_to, confession = target
+    uid = update.effective_user.id
+    if _rate_limited(uid, recipient):
+        return await respond(update, "⏳ <b>Slow down</b>\n\nYou've sent a lot to this person. "
+                                     "Try again later.", kb.home())
+    if reply_to is None and db.is_paused(recipient):
+        return await respond(update, "⏸ This person isn't receiving messages right now.", kb.home())
+
+    _set_peer(context, recipient)
+    pid = db.add_pending_media(uid, recipient, kind, file_id, caption,
+                               reply_to["id"] if reply_to else None,
+                               confession["id"] if confession else None)
+
+    if db.is_blocked(recipient, uid):
+        db.claim_pending(pid, "dropped")    # blocked: nothing is ever sent, sender isn't told
+        await logs.send(context.bot, "inbox", f"📨 <b>Media request</b> r{pid} · {kind} · blocked — dropped")
+        return await respond(update, texts.MEDIA_WAITING, kb.home())
+
+    if db.media_allowed(uid, recipient):
+        mid = await _deliver_media(context, db.get_pending(pid))
+        if mid:
+            return await respond(update, f"✅ <b>{MEDIA_LABEL[kind].capitalize()} sent anonymously!</b>",
+                                 kb.after_send(mid, again=False, stop_media=True))
+        return await respond(update, "😕 Couldn't deliver — they may have stopped the bot.", kb.home())
+
+    # Ask for consent — once per conversation; further media just waits in the queue.
+    if not db.open_prompt(uid, recipient, db.now() - MEDIA_REQUEST_TTL):
+        prompt = await safe_send(context.bot, recipient, texts.MEDIA_CONSENT_PROMPT.format(
+                                     what="a photo" if kind == "photo" else "a video"),
+                                 reply_markup=kb.media_consent(pid))
+        if not prompt:
+            db.claim_pending(pid, "failed")
+            return await respond(update, "😕 Couldn't deliver — they may have stopped the bot.",
+                                 kb.home())
+        db.set_prompt(pid, prompt.message_id)
+    await logs.send(context.bot, "inbox", f"📨 <b>Media request</b> r{pid} · {kind} · waiting for consent")
+    await respond(update, texts.MEDIA_WAITING, kb.home())
+
+
+async def _deliver_media(context, p) -> int | None:
+    """Deliver one pending photo/video exactly once. Returns the message number or None."""
+    if not p or not db.claim_pending(p["id"], "delivered"):
+        return None
+    if db.is_blocked(p["recipient_id"], p["sender_id"]) or db.is_banned(p["sender_id"]):
+        db._run("UPDATE pending_media SET status = 'dropped' WHERE id = ?", (p["id"],))
+        return None
+    reply_to = db.get_message(p["reply_to"]) if p["reply_to"] else None
+    confession = db.get_confession(p["confession_id"]) if p["confession_id"] else None
+    mid = db.add_message(p["sender_id"], p["recipient_id"], p["caption"] or "", p["reply_to"],
+                         p["confession_id"], p["kind"], p["file_id"])
+    caption = _header(reply_to, confession, p["kind"]) + (quote(p["caption"]) if p["caption"] else "")
+    send = context.bot.send_photo if p["kind"] == "photo" else context.bot.send_video
+    try:
+        sent = await send(p["recipient_id"], p["file_id"], caption=caption, parse_mode=HTML,
+                          reply_markup=kb.inbox(mid, media=True))
+    except TelegramError:
+        db._run("UPDATE pending_media SET status = 'failed' WHERE id = ?", (p["id"],))
+        db.mark_unsent(mid)
+        await logs.send(context.bot, "inbox", f"📨 <b>Media</b> r{p['id']} · {p['kind']} · failed")
+        return None
+    db.set_delivered(mid, sent.message_id)
+    await logs.send(context.bot, "inbox", f"📨 <b>Media</b> r{p['id']} → m{mid} · {p['kind']} · delivered")
+    return mid
+
+
+async def consent_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """mc:y:<request> / mc:n:<request> — only the intended recipient may answer."""
+    query = update.callback_query
+    _, answer, pid = query.data.split(":")
+    p = db.get_pending(int(pid))
+    if not p or p["recipient_id"] != query.from_user.id:
+        return await query.answer("This isn't for you.", show_alert=True)
+    if p["status"] != "pending":
+        await query.answer("Already answered.")
+        return await query.edit_message_reply_markup(None)
+    sender, me = p["sender_id"], p["recipient_id"]
+    fresh_since = db.now() - MEDIA_REQUEST_TTL
+    waiting = db.pending_between(sender, me)
+    for item in waiting:                          # expire anything too old
+        if item["created_at"] < fresh_since:
+            db.claim_pending(item["id"], "expired")
+    if p["created_at"] < fresh_since:
+        await query.answer("⌛ This request expired.", show_alert=True)
+        return await respond(update, "⌛ <i>This media request expired.</i>", None)
+
+    if answer == "y":
+        db.grant_media(me, sender)
+        delivered = 0
+        for item in db.pending_between(sender, me):
+            if await _deliver_media(context, item):
+                delivered += 1
+        await query.answer("✅ Accepted")
+        await respond(update, "✅ <b>You accepted photos and videos in this chat.</b>\n\n"
+                              "You can stop them anytime with 🚫 <b>Stop media</b> under any media "
+                              "message, or block the sender.", None)
+        await safe_send(context.bot, sender,
+                        f"✅ They accepted — {delivered} item(s) delivered anonymously.")
+        await logs.send(context.bot, "inbox", f"✅ <b>Media consent given</b> (r{p['id']}) · {delivered} delivered")
+    else:
+        for item in db.pending_between(sender, me):
+            db.claim_pending(item["id"], "declined")
+        await query.answer("Declined")
+        await respond(update, "❌ <b>Declined.</b> Nothing was delivered.\n\n"
+                              "<i>If they keep sending things you don't want, block them under any of "
+                              "their messages.</i>", None)
+        await safe_send(context.bot, sender,
+                        "🙅 The recipient isn't comfortable receiving media. Nothing was delivered.")
+        await logs.send(context.bot, "inbox", f"❌ <b>Media consent declined</b> (r{p['id']})")
+
+
+async def stop_media_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """mw:<message> — either participant of that message's conversation stops media."""
+    query = update.callback_query
+    m = db.get_message(int(query.data.split(":")[1]))
+    uid = query.from_user.id
+    if not m or uid not in (m["sender_id"], m["recipient_id"]):
+        return await query.answer("Not available.", show_alert=True)
+    db.withdraw_media(m["sender_id"], m["recipient_id"])
+    await logs.send(context.bot, "inbox", f"🚫 <b>Media consent withdrawn</b> (conversation of m{m['id']})")
+    await query.answer("🚫 Media stopped in this chat. A new request will be needed to send any more.",
+                       show_alert=True)
+
+
+# ---------------------------------------------------------------- /link: share your own profile
+
+async def link_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    peer = context.user_data.get("peer")
+    if not peer:
+        return await respond(update, texts.LINK_NO_CHAT, kb.home())
+    if not update.effective_user.username:
+        return await respond(update, texts.LINK_NO_USERNAME, kb.home())
+    last = db.last_message_between(update.effective_user.id, peer)
+    context.user_data["link_pending"] = peer
+    where = (f"\n\n<i>Chat: “{esc(shorten(last['text'] or MEDIA_LABEL.get(last['media_kind'], ''), 60))}”</i>"
+             if last else "")
+    await respond(update, texts.LINK_CONFIRM + where, kb.confirm_link())
+
+
+async def link_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    peer = context.user_data.pop("link_pending", None)   # per-user: nobody else can confirm it
+    if query.data == "lk:no" or not peer:
+        await query.answer("Cancelled" if peer or query.data == "lk:no" else "Expired")
+        return await respond(update, "👍 Your profile stays private.", kb.home())
+    username = query.from_user.username   # read live from Telegram, never stored
+    if not username:
+        await query.answer()
+        return await respond(update, texts.LINK_NO_USERNAME, kb.home())
+    if not db.is_blocked(peer, query.from_user.id):
+        last = db.last_message_between(query.from_user.id, peer)
+        where = (f"\n<i>Chat: “{esc(shorten(last['text'] or MEDIA_LABEL.get(last['media_kind'], ''), 60))}”</i>"
+                 if last else "")
+        sent = await safe_send(context.bot, peer,
+                               "🔗 <b>The person you're chatting with has shared their Telegram "
+                               f"profile!</b>{where}", reply_markup=kb.view_profile(username))
+        if not sent:
+            await query.answer()
+            return await respond(update, "😕 Couldn't reach them — they may have stopped the bot.",
+                                 kb.home())
+    await logs.send(context.bot, "inbox", "🔗 <b>Profile shared</b> by choice in a conversation")
+    await query.answer("Shared")
+    await respond(update, "✅ <b>Profile shared.</b> They can now open your Telegram profile.",
+                  kb.home())
+
+
+# ---------------------------------------------------------------- unsend
 
 async def unsend_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -196,11 +423,11 @@ async def unsend_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
             try:
                 await context.bot.edit_message_text("↩️ <i>This message was unsent.</i>",
                                                     chat_id=m["recipient_id"],
-                                                    message_id=m["delivered_msg_id"], parse_mode="HTML")
+                                                    message_id=m["delivered_msg_id"], parse_mode=HTML)
             except TelegramError:
                 pass
     db.mark_unsent(m["id"])
-    await logs.send(context.bot, "inbox", f"↩️ <b>Unsent</b> m{m['id']} by {logs.who(m['sender_id'])}")
+    await logs.send(context.bot, "inbox", f"↩️ <b>Unsent</b> m{m['id']}")
     await query.answer("↩️ Unsent")
     await respond(update, "↩️ <b>Message unsent.</b>\n\nIt was removed from their chat.", kb.home())
 
@@ -215,33 +442,48 @@ async def inbox_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = query.from_user.id
     if not m or m["recipient_id"] != uid or m["unsent"]:
         return await query.answer("Not available.", show_alert=True)
+    media = bool(m["media_kind"])
 
     if action == "reply":
         router.set_state(context, "reply", m["id"])
+        _set_peer(context, m["sender_id"])
         await query.answer()
-        await query.message.reply_text("✍️ <b>Write your reply</b>\n\nIt stays anonymous.",
-                                       parse_mode="HTML", reply_markup=kb.cancel())
+        await query.message.reply_text(f"✍️ <b>Write your reply</b>\n\n{texts.ANON_REPLY_NOTE}\n\n"
+                                       f"{texts.CHAT_TIPS}", parse_mode=HTML, reply_markup=kb.cancel())
 
     elif action == "block":
         db.block(uid, m["sender_id"])
+        db.withdraw_media(uid, m["sender_id"])
+        for item in db.pending_between(m["sender_id"], uid):
+            db.claim_pending(item["id"], "dropped")
         await query.answer("🚫 Blocked. You won't get messages from this person again.",
                            show_alert=True)
-        await query.edit_message_reply_markup(kb.inbox(m["id"], blocked=True))
+        await query.edit_message_reply_markup(kb.inbox(m["id"], blocked=True, media=media))
 
     elif action == "unblock":
         db.unblock(uid, m["sender_id"])
         await query.answer("✅ Unblocked.")
-        await query.edit_message_reply_markup(kb.inbox(m["id"]))
+        await query.edit_message_reply_markup(kb.inbox(m["id"], media=media))
 
     elif action == "report":
         if not db.mark_reported(m["id"]):
             return await query.answer("Already reported.", show_alert=True)
-        await safe_send(context.bot, config.ADMIN_CHAT_ID,
-                        f"🚩 <b>Reported anonymous message</b> · m{m['id']}\n\n{quote(m['text'])}",
-                        reply_markup=kb.message_report(m["id"]))
-        await logs.send(context.bot, "mod",
-                        f"🚩 <b>Message report</b> m{m['id']}\nsender {logs.who(m['sender_id'])}\n"
-                        f"by {logs.who(uid)}")
+        label = MEDIA_LABEL.get(m["media_kind"], "message")
+        report = f"🚩 <b>Reported anonymous {label}</b> · m{m['id']}"
+        if media:   # moderators need to see reported media to judge it
+            send = context.bot.send_photo if m["media_kind"] == "photo" else context.bot.send_video
+            try:
+                await send(config.ADMIN_CHAT_ID, m["media_file_id"],
+                           caption=report + (f"\n\n{quote(m['text'], 800)}" if m["text"] else ""),
+                           parse_mode=HTML, reply_markup=kb.message_report(m["id"]))
+            except TelegramError:
+                await safe_send(context.bot, config.ADMIN_CHAT_ID, report + " (media unavailable)",
+                                reply_markup=kb.message_report(m["id"]))
+        else:
+            await safe_send(context.bot, config.ADMIN_CHAT_ID, f"{report}\n\n{quote(m['text'])}",
+                            reply_markup=kb.message_report(m["id"]))
+        await logs.send(context.bot, "mod", f"🚩 <b>Message report</b> m{m['id']} · sender "
+                                            f"{logs.ref_html(m['sender_id'])}")
         await query.answer("🚩 Reported to the moderators. You can also block them.",
                            show_alert=True)
 
@@ -251,8 +493,12 @@ def register(app):
     app.add_handler(CommandHandler("mylink", mylink_cmd, filters=private))
     app.add_handler(CommandHandler("resetlink", resetlink_cmd, filters=private))
     app.add_handler(CommandHandler("pause", pause_cmd, filters=private))
+    app.add_handler(CommandHandler("link", link_cmd, filters=private))
     app.add_handler(CallbackQueryHandler(inbox_settings_cb, pattern=r"^inbox:(toggle|reset)$"))
     app.add_handler(CallbackQueryHandler(again_cb, pattern=r"^anon:again:\d+$"))
     app.add_handler(CallbackQueryHandler(reply_confession_cb, pattern=r"^cr:\d+$"))
     app.add_handler(CallbackQueryHandler(unsend_cb, pattern=r"^un:\d+$"))
+    app.add_handler(CallbackQueryHandler(consent_cb, pattern=r"^mc:[yn]:\d+$"))
+    app.add_handler(CallbackQueryHandler(stop_media_cb, pattern=r"^mw:\d+$"))
+    app.add_handler(CallbackQueryHandler(link_cb, pattern=r"^lk:(yes|no)$"))
     app.add_handler(CallbackQueryHandler(inbox_cb, pattern=r"^am:(reply|block|unblock|report):\d+$"))

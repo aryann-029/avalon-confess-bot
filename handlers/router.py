@@ -7,6 +7,7 @@ without the modules importing each other.
 STATE_HANDLERS = {}   # state name -> async fn(update, context, text, *state_args)
 MENU_ACTIONS = {}     # menu button key -> async fn(update, context)
 DEEP_LINK = {"handler": None}  # async fn(update, context, code) for /start <code>
+MEDIA = {"handler": None}      # async fn(update, context, state) for photos/videos in a chat
 
 
 def on_state(name):
@@ -25,6 +26,11 @@ def on_menu(key):
 
 def on_deep_link(fn):
     DEEP_LINK["handler"] = fn
+    return fn
+
+
+def on_media(fn):
+    MEDIA["handler"] = fn
     return fn
 
 

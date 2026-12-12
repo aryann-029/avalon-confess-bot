@@ -23,6 +23,7 @@ def main_menu(channel_url: str | None = None):
          Btn("📂 My posts", callback_data="menu:mine")],
         [Btn("📜 Rules", callback_data="menu:rules"),
          Btn("❓ Help", callback_data="menu:help")],
+        [Btn("🔒 Privacy", callback_data="menu:privacy")],
     ]
     if channel_url:
         rows.append([Btn("📣 Open the channel", url=channel_url)])
@@ -145,18 +146,36 @@ def mylink(link: str, paused: bool):
     ])
 
 
-def inbox(mid: int, blocked: bool = False):
+def inbox(mid: int, blocked: bool = False, media: bool = False):
     block_btn = (Btn("✅ Unblock", callback_data=f"am:unblock:{mid}") if blocked
                  else Btn("🚫 Block", callback_data=f"am:block:{mid}"))
     rows = [] if blocked else [[Btn("💬 Reply anonymously", callback_data=f"am:reply:{mid}")]]
+    if media and not blocked:
+        rows.append([Btn("🚫 Stop media in this chat", callback_data=f"mw:{mid}")])
     rows.append([block_btn, Btn("🚩 Report", callback_data=f"am:report:{mid}")])
     return Markup(rows)
 
 
-def after_send(mid: int | None, again: bool = True, unsend: bool = True):
+def media_consent(pid: int):
+    return Markup([[Btn("✅ Yes, I'm comfortable", callback_data=f"mc:y:{pid}")],
+                   [Btn("❌ No, thanks", callback_data=f"mc:n:{pid}")]])
+
+
+def confirm_link():
+    return Markup([[Btn("✅ Share my profile", callback_data="lk:yes")],
+                   [Btn("❌ Cancel", callback_data="lk:no")]])
+
+
+def view_profile(username: str):
+    return Markup([[Btn("👤 View Telegram Profile", url=f"https://t.me/{username}")]])
+
+
+def after_send(mid: int | None, again: bool = True, unsend: bool = True, stop_media: bool = False):
     rows = []
     if mid and unsend:
         rows.append([Btn("↩️ Unsend", callback_data=f"un:{mid}")])
+    if mid and stop_media:
+        rows.append([Btn("🚫 Stop media in this chat", callback_data=f"mw:{mid}")])
     if mid and again:
         rows.append([Btn("✉️ Send another", callback_data=f"anon:again:{mid}")])
     rows.append([Btn("🔗 Get your own link", callback_data="menu:mylink"), home_btn()])

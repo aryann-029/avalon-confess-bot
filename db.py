@@ -13,8 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
     joined_at    INTEGER NOT NULL,
     banned       INTEGER NOT NULL DEFAULT 0,
     inbox_paused INTEGER NOT NULL DEFAULT 0,
-    username     TEXT,                      -- shown to moderators only
-    name         TEXT,
+    username     TEXT,                      -- no longer stored (kept empty for old databases)
+    name         TEXT,                      -- no longer stored (kept empty for old databases)
     last_seen    INTEGER
 );
 
@@ -60,8 +60,37 @@ CREATE TABLE IF NOT EXISTS messages (
     reported     INTEGER NOT NULL DEFAULT 0,
     confession_id    INTEGER,               -- set when it's a reply to a confession's author
     delivered_msg_id INTEGER,               -- bot's message in the recipient's chat (for unsend)
-    unsent       INTEGER NOT NULL DEFAULT 0
+    unsent       INTEGER NOT NULL DEFAULT 0,
+    media_kind   TEXT,                      -- 'photo' / 'video' for media messages
+    media_file_id TEXT                      -- Telegram file_id (the bot never downloads media)
 );
+
+-- media consent per conversation (= pair of users, stored low id / high id).
+-- lo_ok = the lower-id user agreed to RECEIVE media from the other one, hi_ok likewise.
+CREATE TABLE IF NOT EXISTS media_consent (
+    user_lo INTEGER NOT NULL,
+    user_hi INTEGER NOT NULL,
+    lo_ok   INTEGER NOT NULL DEFAULT 0,
+    hi_ok   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_lo, user_hi)
+);
+
+-- photos/videos waiting for the recipient's consent
+-- status: pending -> delivered | declined | expired | failed | dropped
+CREATE TABLE IF NOT EXISTS pending_media (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id     INTEGER NOT NULL,
+    recipient_id  INTEGER NOT NULL,
+    kind          TEXT    NOT NULL,
+    file_id       TEXT    NOT NULL,
+    caption       TEXT,
+    reply_to      INTEGER,
+    confession_id INTEGER,
+    created_at    INTEGER NOT NULL,
+    status        TEXT    NOT NULL DEFAULT 'pending',
+    prompt_msg_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pending_pair ON pending_media(sender_id, recipient_id, status);
 CREATE INDEX IF NOT EXISTS idx_msg_pair ON messages(sender_id, recipient_id, created_at);
 
 CREATE TABLE IF NOT EXISTS blocks (
@@ -92,7 +121,8 @@ NEW_COLUMNS = {
     "users": (("username", "TEXT"), ("name", "TEXT"), ("last_seen", "INTEGER")),
     "confessions": (("mood", "TEXT"),),
     "messages": (("confession_id", "INTEGER"), ("delivered_msg_id", "INTEGER"),
-                 ("unsent", "INTEGER NOT NULL DEFAULT 0")),
+                 ("unsent", "INTEGER NOT NULL DEFAULT 0"), ("media_kind", "TEXT"),
+                 ("media_file_id", "TEXT")),
 }
 
 
@@ -103,6 +133,9 @@ def _migrate() -> None:
         for column, kind in columns:
             if column not in have:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    # Names/usernames are no longer stored: wipe any saved by older versions.
+    _conn.execute("UPDATE users SET username = NULL, name = NULL "
+                  "WHERE username IS NOT NULL OR name IS NOT NULL")
 
 
 def now() -> int:
@@ -128,17 +161,15 @@ def _all(sql, params=()):
 
 # ---------------------------------------------------------------- users
 
-def add_user(user_id: int, username: str | None = None, name: str | None = None) -> bool:
-    """Register a user (and refresh their name). Returns True the first time we see them."""
-    with _lock:
-        cur = _conn.execute("INSERT OR IGNORE INTO users(user_id, joined_at) VALUES (?, ?)",
-                            (user_id, now()))
-        is_new = cur.rowcount > 0
-        if name is not None:
-            _conn.execute("UPDATE users SET username = ?, name = ?, last_seen = ? WHERE user_id = ?",
-                          (username, name, now(), user_id))
-        _conn.commit()
-        return is_new
+def add_user(user_id: int) -> bool:
+    """Register a user by Telegram ID only (no name/username is stored).
+    Returns True the first time we see them."""
+    return _run("INSERT OR IGNORE INTO users(user_id, joined_at) VALUES (?, ?)",
+                (user_id, now())).rowcount > 0
+
+
+def all_user_ids() -> list[int]:
+    return [r[0] for r in _all("SELECT user_id FROM users")]
 
 
 def get_user(user_id: int):
@@ -327,12 +358,19 @@ def link_owner(code: str) -> int | None:
 # ---------------------------------------------------------------- anonymous messages
 
 def add_message(sender_id: int, recipient_id: int, text: str, reply_to: int | None = None,
-                confession_id: int | None = None) -> int:
+                confession_id: int | None = None, media_kind: str | None = None,
+                media_file_id: str | None = None) -> int:
     return _run(
-        "INSERT INTO messages(sender_id, recipient_id, text, reply_to, confession_id, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (sender_id, recipient_id, text, reply_to, confession_id, now()),
+        "INSERT INTO messages(sender_id, recipient_id, text, reply_to, confession_id, "
+        "media_kind, media_file_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (sender_id, recipient_id, text, reply_to, confession_id, media_kind, media_file_id, now()),
     ).lastrowid
+
+
+def last_message_between(a: int, b: int):
+    return _one("SELECT * FROM messages WHERE ((sender_id = ? AND recipient_id = ?) OR "
+                "(sender_id = ? AND recipient_id = ?)) AND unsent = 0 ORDER BY id DESC LIMIT 1",
+                (a, b, b, a))
 
 
 def set_delivered(mid: int, msg_id: int) -> None:
@@ -369,6 +407,75 @@ def unblock(blocker_id: int, blocked_id: int) -> None:
 def is_blocked(blocker_id: int, blocked_id: int) -> bool:
     return bool(_one("SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?",
                      (blocker_id, blocked_id)))
+
+
+# ---------------------------------------------------------------- media consent
+
+def _pair(a: int, b: int) -> tuple[int, int]:
+    return (a, b) if a < b else (b, a)
+
+
+def media_allowed(sender_id: int, recipient_id: int) -> bool:
+    """Has the recipient agreed to receive media in this conversation?"""
+    lo, hi = _pair(sender_id, recipient_id)
+    row = _one("SELECT lo_ok, hi_ok FROM media_consent WHERE user_lo = ? AND user_hi = ?", (lo, hi))
+    if not row:
+        return False
+    return bool(row["lo_ok"] if recipient_id == lo else row["hi_ok"])
+
+
+def grant_media(recipient_id: int, sender_id: int) -> None:
+    lo, hi = _pair(sender_id, recipient_id)
+    col = "lo_ok" if recipient_id == lo else "hi_ok"
+    with _lock:
+        _conn.execute("INSERT OR IGNORE INTO media_consent(user_lo, user_hi) VALUES (?, ?)", (lo, hi))
+        _conn.execute(f"UPDATE media_consent SET {col} = 1 WHERE user_lo = ? AND user_hi = ?", (lo, hi))
+        _conn.commit()
+
+
+def withdraw_media(a: int, b: int) -> None:
+    """Either participant withdrawing stops media in BOTH directions."""
+    lo, hi = _pair(a, b)
+    _run("UPDATE media_consent SET lo_ok = 0, hi_ok = 0 WHERE user_lo = ? AND user_hi = ?", (lo, hi))
+
+
+def add_pending_media(sender_id, recipient_id, kind, file_id, caption, reply_to, confession_id) -> int:
+    return _run(
+        "INSERT INTO pending_media(sender_id, recipient_id, kind, file_id, caption, reply_to, "
+        "confession_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (sender_id, recipient_id, kind, file_id, caption, reply_to, confession_id, now()),
+    ).lastrowid
+
+
+def get_pending(pid: int):
+    return _one("SELECT * FROM pending_media WHERE id = ?", (pid,))
+
+
+def pending_between(sender_id: int, recipient_id: int):
+    return _all("SELECT * FROM pending_media WHERE sender_id = ? AND recipient_id = ? "
+                "AND status = 'pending' ORDER BY id", (sender_id, recipient_id))
+
+
+def open_prompt(sender_id: int, recipient_id: int, since: int):
+    """A consent prompt already shown to the recipient and still fresh."""
+    return _one("SELECT * FROM pending_media WHERE sender_id = ? AND recipient_id = ? AND "
+                "status = 'pending' AND prompt_msg_id IS NOT NULL AND created_at >= ? "
+                "ORDER BY id LIMIT 1", (sender_id, recipient_id, since))
+
+
+def set_prompt(pid: int, msg_id: int) -> None:
+    _run("UPDATE pending_media SET prompt_msg_id = ? WHERE id = ?", (msg_id, pid))
+
+
+def claim_pending(pid: int, new_status: str) -> bool:
+    """Move one pending item to new_status exactly once (safe against double taps)."""
+    return _run("UPDATE pending_media SET status = ? WHERE id = ? AND status = 'pending'",
+                (new_status, pid)).rowcount > 0
+
+
+def count_recent_pending(sender_id: int, recipient_id: int, since: int) -> int:
+    return _one("SELECT COUNT(*) FROM pending_media WHERE sender_id = ? AND recipient_id = ? "
+                "AND created_at >= ? AND status != 'delivered'", (sender_id, recipient_id, since))[0]
 
 
 # ---------------------------------------------------------------- stats

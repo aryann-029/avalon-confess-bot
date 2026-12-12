@@ -49,5 +49,10 @@ CONFESS_COOLDOWN =int(os.getenv("CONFESS_COOLDOWN_MIN", "10")) * 60   # seconds
 ANON_PER_HOUR = int(os.getenv("ANON_PER_HOUR", "5"))                   # per sender, per person
 REPORT_THRESHOLD = int(os.getenv("REPORT_THRESHOLD", "10"))            # alert mods again at N reports
 
+# Official community group shown in /help, e.g. @AvalonCommunity. Leave unset to hide the section.
+COMMUNITY_GROUP = os.getenv("COMMUNITY_GROUP", "").strip()
+if COMMUNITY_GROUP and not COMMUNITY_GROUP.startswith("@"):
+    COMMUNITY_GROUP = "@" + COMMUNITY_GROUP
+
 MIN_LEN = 10
 MAX_LEN = 1000

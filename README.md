@@ -8,6 +8,10 @@ Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
 - Moods (💘 😳 💔 😂 😔 🤫 😤 🎓 ✨) picked when confessing; browse confessions by mood
 - 💌 Reply to author: readers message a confession's writer anonymously (lands in their inbox)
 - ↩️ Unsend: anonymous messages can be deleted from both sides within 48 hours
+- 📸 Photos & 🎬 videos in anonymous chats, **only after the recipient agrees** (per conversation;
+  either side can stop media again; requests expire after 24h; block/ban always win)
+- 🔗 `/link`: voluntarily share your own Telegram profile with the person you're chatting with
+- 💬 Community group in /help (set `COMMUNITY_GROUP=@YourGroup`; hidden until set)
 
 **Two main parts**
 
@@ -18,18 +22,27 @@ Telegram bot: [@AvalonConfessBot](https://t.me/AvalonConfessBot)
    Anyone who opens it can message them anonymously. The owner can reply (both stay
    anonymous), block, or report each message, pause the inbox, or reset the link.
 
-Other users and moderators never see who anyone is: the mod group only shows text and IDs
-(`c42`, `m17`). **Only the owner** sees identities, in the private log groups, so harassment can be
-dealt with. `/whois` only works inside the log groups. The welcome text and /rules tell users this.
+**Privacy:** nobody using the bot — other users, moderators, or anyone reading the logs — is
+shown who wrote a confession or sent a message.
+- The bot stores only Telegram **user IDs** (needed for delivery, replies, /mine, blocks and bans).
+  Names and usernames are not stored; older databases are wiped of them on startup.
+- The mod group shows text with IDs like `c42` / `m17`. Logs show an anonymous code like
+  `u-3f9a2c1b` (keyed hash of the user ID), so repeat abusers can be spotted and banned with
+  `/ban u-3f9a2c1b` without anyone seeing who they are. There is no `/whois`.
+- Inbox Logs hold metadata only (message number, type, status), never text or media.
+  Moderators see a private message or photo only when its recipient reports it.
+- `/privacy` tells users exactly what's kept. **If you change what's stored or shown, update
+  `texts.PRIVACY` / `texts.PRIVACY_DETAILS` so the bot never claims more than it does.**
+- Whoever runs the server can still read the database (user IDs, confessions, messages).
 
 **Moderator logs** — everything is logged to one private chat (`LOG_CHAT_ID`) or split by kind:
 
 | Variable | What goes there |
 |---|---|
-| `LOG_CONFESSIONS_ID` | every confession submitted (with author), deletions by authors |
-| `LOG_INBOX_ID` | every anonymous message and reply, with sender and recipient |
+| `LOG_CONFESSIONS_ID` | every confession submitted (with the author's anonymous code), deletions |
+| `LOG_INBOX_ID` | anonymous-chat activity: message numbers, type, status (no content, no identities) |
 | `LOG_MOD_ID` | approvals, rejections, removals, reports, bans |
-| `LOG_SYSTEM_ID` | new users, bot errors |
+| `LOG_SYSTEM_ID` | new-user count, bot errors |
 
 Any of these left empty falls back to `LOG_CHAT_ID`. Leave them all empty to turn logging off.
 Add the bot to each log chat (as admin if it's a channel) and send `/id` there to get its ID.
@@ -61,9 +74,8 @@ The git history has one commit per step, so you can read the project in the orde
 | Users | | Moderators (in the admin group or DM) | |
 |---|---|---|---|
 | `/start` | menu | `/stats` | numbers |
-| | | `/whois c42` / `m17` | who wrote it |
 | `/confess` | new confession | `/ban c42` | ban author of confession ID 42 |
-| `/random` `/latest` | read | `/ban m17` | ban sender of message m17 (or `/ban <user id>`) |
+| `/random` `/latest` | read | `/ban m17` | ban sender of message m17 (or `/ban u-3f9a2c1b`) |
 | `/search word` | search | `/unban c42` | undo |
 | `/mine` `/delete` | your posts | `/id` | show chat/user ID (setup) |
 | `/mylink` `/resetlink` `/pause` | inbox | | |
@@ -80,6 +92,14 @@ The git history has one commit per step, so you can read the project in the orde
    The `Chat ID` (starts with `-100`) is your `ADMIN_CHAT_ID`. DM the bot `/id` to get your own
    user ID for `ADMIN_IDS`.
 4. **Variables** — copy `.env.example` to `.env` and fill it in.
+
+## Tests
+
+```bash
+python tests/test_bot.py
+```
+Runs the real handlers against a fake Telegram (no token or network needed): privacy and
+data-access checks, media consent, /link, and regression of the main flows.
 
 ## Run locally
 

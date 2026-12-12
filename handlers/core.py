@@ -21,12 +21,13 @@ PRIVATE = filters.ChatType.PRIVATE
 
 
 async def gatekeeper(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Runs before every other handler: saves the user's name (for mods) and stops banned users."""
+    """Runs before every other handler: registers the user (ID only) and stops banned users."""
     user = update.effective_user
     if user is None or user.is_bot:
         return
-    if db.add_user(user.id, user.username, user.full_name):
-        await logs.send(context.bot, "system", f"👤 <b>New user</b>\n{logs.who_tg(user)}")
+    if db.add_user(user.id):
+        await logs.send(context.bot, "system",
+                        f"👤 <b>New user</b> {logs.ref_html(user.id)} · total {db.stats()['users']}")
     if user.id in config.ADMIN_IDS or not db.is_banned(user.id):
         return
     if update.callback_query:
@@ -57,7 +58,15 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 @router.on_menu("help")
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await respond(update, texts.HELP, kb.home())
+    text = texts.HELP
+    if config.COMMUNITY_GROUP:
+        text += "\n\n" + texts.COMMUNITY.format(group=config.COMMUNITY_GROUP)
+    await respond(update, text, kb.home())
+
+
+@router.on_menu("privacy")
+async def privacy_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await respond(update, texts.PRIVACY_DETAILS, kb.home())
 
 
 @router.on_menu("rules")
@@ -107,8 +116,12 @@ async def text_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def non_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if router.get_state(context):
-        await update.message.reply_text("✍️ Only text is supported for now.")
+    state = router.get_state(context)
+    if not state:
+        return
+    if state[0] in ("anon", "reply") and router.MEDIA["handler"]:
+        return await router.MEDIA["handler"](update, context, state)
+    await update.message.reply_text("✍️ Please send text here.")
 
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
@@ -125,6 +138,7 @@ def register(app):
     app.add_handler(CommandHandler("start", start, filters=PRIVATE))
     app.add_handler(CommandHandler("help", help_cmd, filters=PRIVATE))
     app.add_handler(CommandHandler("rules", rules_cmd, filters=PRIVATE))
+    app.add_handler(CommandHandler("privacy", privacy_cmd, filters=PRIVATE))
     app.add_handler(CommandHandler("id", id_cmd))
     app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POST & filters.Regex(r"^/id\b"), id_cmd))
     app.add_handler(CommandHandler("cancel", cancel, filters=PRIVATE))
