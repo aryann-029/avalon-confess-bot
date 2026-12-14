@@ -86,7 +86,7 @@ class World:
         return types.SimpleNamespace(id=uid, is_bot=False, first_name=f"U{uid}", full_name=f"User {uid}",
                                      username=(f"user{uid}" if username == "auto" else username))
     def _msg(self, uid, text=None, photo=None, video=None, caption=None):
-        m = MagicMock(); m.text = text; m.caption = caption
+        m = MagicMock(); m.text = text; m.caption = caption; m.reply_to_message = None
         m.photo = [types.SimpleNamespace(file_id=photo + "_small"), types.SimpleNamespace(file_id=photo)] if photo else []
         m.video = types.SimpleNamespace(file_id=video) if video else None
         async def rt(t, **kw):

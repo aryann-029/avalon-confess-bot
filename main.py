@@ -9,10 +9,10 @@ import db
 import asyncio
 
 import logs
-from handlers import admin, anon, browse, confess, core, games, owner
+from handlers import admin, anon, browse, confess, core, gamehub, games, owner, wordchain, wordseek
 
 # Each step of the project adds a module here (core must stay first).
-MODULES = (core, confess, browse, anon, admin, owner, games)
+MODULES = (core, confess, browse, anon, admin, owner, games, wordseek, wordchain, gamehub)
 
 COMMANDS = [
     ("start", "Main menu"),
@@ -29,6 +29,8 @@ COMMANDS = [
     ("privacy", "How your privacy is protected"),
     ("ping", "Check that Avalon is awake"),
     ("games", "Word games for your groups"),
+    ("daily", "Daily WordSeek puzzle"),
+    ("mystats", "Your game stats"),
     ("top", "World leaderboard"),
     ("stardust", "Your ✨ Stardust from group games"),
     ("help", "All commands"),
@@ -37,16 +39,21 @@ COMMANDS = [
 ]
 
 GROUP_COMMANDS = [
-    ("games", "Play a gentle word game"),
-    ("moon", "Moonword — /moon 4 or /moon 5"),
-    ("chain", "Letter Chain"),
-    ("scramble", "Starlight Scramble rounds — /scramble 5"),
-    ("top", "Leaderboards: this group and the world"),
-    ("stardust", "Your ✨ Stardust"),
-    ("groups", "Most active groups today"),
-    ("drops", "Falling stars on/off (admins)"),
+    ("help", "All games and how to play"),
+    ("new", "WordSeek — guess the 5-letter word"),
+    ("new4", "WordSeek with 4 letters"),
+    ("new6", "WordSeek with 6 letters"),
+    ("end", "End the WordSeek game"),
+    ("startclassic", "Word Chain — classic"),
+    ("startelim", "Word Chain — elimination"),
+    ("join", "Join the Word Chain lobby"),
+    ("scramble", "Scramble rounds now"),
+    ("leaderboard", "Leaderboards: /leaderboard global week"),
+    ("top", "This group and the world"),
+    ("score", "Your Stardust"),
+    ("gameinfo", "Every game mode explained"),
+    ("reqaddword", "Request a missing word"),
     ("stopgame", "Stop the current game"),
-    ("ping", "Check that Avalon is awake"),
 ]
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
@@ -67,6 +74,10 @@ async def post_init(app: Application):
     app.bot_data["log_retry"] = asyncio.get_running_loop().create_task(logs.retry_loop(app.bot))
     app.bot_data["backup"] = asyncio.get_running_loop().create_task(owner.backup_loop(app.bot))
     app.bot_data["drops"] = asyncio.get_running_loop().create_task(games.drop_loop(app.bot))
+    try:
+        await games.notify_interrupted(app.bot)
+    except Exception:
+        log.exception("Could not notify interrupted games")
     try:
         await owner.startup_check(app.bot)
     except Exception:

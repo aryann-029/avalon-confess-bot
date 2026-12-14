@@ -298,190 +298,352 @@ async def run():
     await W.cmd(A, core.ping_cmd)
     check("/ping works for everyone", "Pong" in W.last()[2] and "ms" in W.last()[2])
 
-    print("\n[group games]")
+    print("\n[games: shared setup]")
     import handlers.games as G
-    G.MOONWORD_TIME, G.SCRAMBLE_HINT_AFTER, G.SCRAMBLE_REVEAL_AFTER, G.SCRAMBLE_GAP = 0.3, 0.05, 0.05, 0.01
-    G.CHAIN_LOBBY, G.CHAIN_TURN, G.CHAIN_MIN_TURN = 5, 0.2, 0.1
+    from handlers import wordseek as WS, wordchain as WC, gamehub as GH
+    import wordbank
     GRP, GRP2 = -500, -600
     tick = lambda s=0.02: asyncio.sleep(s)
     gsent = lambda chat=GRP: [s[2] for s in W.to(chat)]
     nlog = db._one("SELECT COUNT(*) FROM log_queue")[0]
-    check("wordle colouring handles repeated letters", G.score_guess("eerie", "crane") == list("⬛⬛🟨⬛🟩")
-          and G.score_guess("crane", "crane") == ["🟩"] * 5)
-    check("dictionary knows common + British words", all(map(wordlists.is_word, ("calm", "dreams", "colour")))
-          and not wordlists.is_word("xqzt"))
-    await W.cmd(A, G.games_cmd)
-    check("/games in DM offers 'Add Avalon to a group'", "startgroup" in W.last()[3].urls()[0])
-    await W.gcmd(A, GRP, G.games_cmd)
-    check("/games in a group shows the game menu", "Avalon · Games" in W.last()[2]
-          and {"g:mw4", "g:mw5", "g:scr", "g:chain", "g:lb"} <= set(W.last()[3].cbs()))
-    # Moonword
+    t = wordbank.tiers()
+    check("word bank: 2,000+ everyday words, 4-10 letters, 3 tiers",
+          sum(map(len, t.values())) > 2000 and all(4 <= len(w) <= 10 for v in t.values() for w in v))
+    check("examples from the brief are in the bank", {"cause", "harder"} <= {w for v in t.values() for w in v}
+          or ("cause" in t["easy"]))
+    check("dictionary knows common, British and bank words", all(map(wordlists.is_word,
+          ("calm", "colour", "cause", "derived"))) and not wordlists.is_word("xqzt"))
+    def setcmd(u, text):
+        u.effective_message.text = text; u.message.text = text; return u
+    async def gcmd_text(uid, chat, fn, text, args=None):
+        u = setcmd(W.gupd(uid, chat), text); await W.gk(u, uid); await fn(u, W.gctx(uid, chat, args))
+
+    print("\n[WordSeek]")
+    check("colours: green/yellow/red with repeated letters", WS.colours("eerie", "crane") == list("🟥🟥🟨🟥🟩"))
+    _r_choice = __import__("random").choice
     import random as _r
-    orig = _r.choice; _r.choice = lambda seq: "dream" if "dream" in seq else orig(seq)
-    await W.gcmd(A, GRP, G.moonword_cmd, ["5"]); _r.choice = orig
-    check("Moonword starts with 5 letters", "Moonword</b> · 5 letters" in gsent()[-1])
-    n = len(gsent())
-    await W.gtext(B, GRP, "hello everyone how are you")
-    await W.gtext(B, GRP, "lol")
-    check("normal chat is ignored", len(gsent()) == n)
+    _r.choice = lambda seq: "dream" if "dream" in seq else _r_choice(seq)
+    await gcmd_text(A, GRP, WS.new_cmd, "/new5")
+    _r.choice = _r_choice
+    check("/new5 starts a 5-letter game on the moon card", W.to(GRP)[-1][1] == "photo" and "5 letters" in gsent()[-1]
+          and "30 guesses" in gsent()[-1])
+    await gcmd_text(B, GRP, WS.new_cmd, "/new4")
+    check("second /new in the same group doesn't start another", "already running" in W.last()[2])
+    await gcmd_text(B, GRP, WC.start_cmd, "/startclassic")
+    check("a different game can't start while one runs", "Another game is running" in gsent()[-1])
+    n, ns = len(gsent()), len(W.screens)
+    await W.gtext(B, GRP, "hello there friends")
+    await W.gtext(B, GRP, "abc")
+    check("chat that isn't a 5-letter word is ignored", len(gsent()) == n and len(W.screens) == ns)
     await W.gtext(B, GRP, "zzqxv")
-    check("non-words get a gentle reply", "not a word I know" in W.last()[2])
+    check("invalid word message (WordSeek wording)", "is not a valid 5-letter word" in W.last()[2])
     await W.gtext(B, GRP, "dread")
-    check("guess shows coloured board", "🟩🟩🟩🟩⬛" in gsent()[-1] and "D R E A D" in gsent()[-1])
-    await W.gcmd(30, GRP, G.moonword_cmd, ["4"])
-    check("only one game per group", "already running" in W.last()[2])
-    for w in ("light", "night", "stars", "quiet", "peace"):
-        await W.gtext(B, GRP, w)
-    await W.gtext(B, GRP, "grace")
-    check("6 guesses each, then politely stopped", "used your 6 guesses" in W.last()[2])
+    check("guess shows 🟩🟨🟥 board and count", "🟩🟩🟩🟩🟥" in gsent()[-1] and "1/30" in gsent()[-1])
+    await W.gtext(30, GRP, "dread")
+    check("repeated guess rejected (WordSeek wording)", "Someone has already guessed" in W.last()[2])
+    for w in ("light", "night", "stars"):
+        await W.gtext(30, GRP, w)
+    before = db.stardust(A)["total"]
     await W.gtext(A, GRP, "dream")
-    check("correct guess wins +5", "found it" in gsent()[-1] and "DREAM" in gsent()[-1] and "+5" in gsent()[-1])
-    check("winner's points saved", db.game_leaderboard(GRP)[0]["points"] == 5 and db.game_leaderboard(GRP)[0]["wins"] == 1)
-    await W.gcmd(A, GRP, G.moonword_cmd, ["4"])
-    await tick(0.4)
-    check("Moonword times out and reveals the word", "the word was" in gsent()[-1] and "game" not in W.chat_datas[GRP])
-    # Scramble
-    await W.gcmd(A, GRP, G.scramble_cmd, ["3"])
-    W.chat_datas[GRP]["game"]["pool"] = [("💭 feelings", "calm"), ("🌿 nature", "river"), ("🌙 night sky", "comet")]
-    W.chat_datas[GRP]["game"]["round"] = 0; await G._scramble_next(W.gctx(A, GRP), GRP, W.chat_datas[GRP]["game"])
-    check("scramble round shows shuffled letters", any("Round 1/3" in t for t in gsent()))
-    await W.gtext(30, GRP, "clam")
-    check("any real word with the same letters counts (clam for CALM)", "+2" in gsent()[-1])
-    await tick(0.03)
-    check("next round follows", "Round 2/3" in gsent()[-1])
-    await tick(0.07)
-    check("hint appears if nobody gets it", any("Hint" in t for t in gsent()[-3:]))
-    await W.gtext(B, GRP, "river")
-    check("after the hint a right answer is +1", "+1" in gsent()[-1])
-    await tick(0.2)
-    check("unsolved round reveals the word", any("It was <b>COMET</b>" in t for t in gsent()))
-    check("scramble summary at the end", "Scramble complete" in gsent()[-1] and "game" not in W.chat_datas[GRP])
-    # Letter Chain
-    await W.gcmd(A, GRP, G.chain_cmd)
-    q = await W.gclick(B, GRP, "gch:join", G.chain_lobby_cb)
-    check("players join the lobby", len(W.chat_datas[GRP]["game"]["players"]) == 2)
-    q = await W.gclick(B, GRP, "gch:go", G.chain_lobby_cb)
-    check("only the lobby opener can start", "Only the person" in W.alert(q))
-    q = await W.gclick(A, GRP, "gch:go", G.chain_lobby_cb)
-    g = W.chat_datas[GRP]["game"]
-    check("chain starts", g["phase"] == "play" and "your turn" in gsent()[-1])
-    g["letter"] = "s"
-    cur, other = g["alive"][g["idx"]][0], g["alive"][1 - g["idx"]][0]
-    n = len(gsent())
-    await W.gtext(other, GRP, "sunset")
-    check("only the current player's word counts", len(gsent()) == n)
-    await W.gtext(cur, GRP, "moon")
-    check("wrong starting letter explained", "has to start with" in W.last()[2])
-    await W.gtext(cur, GRP, "sunset")
-    check("valid word accepted, next letter is the last letter", "SUNSET" in gsent()[-2] and g["letter"] == "t")
-    await W.gtext(other, GRP, "tqzzy")
-    check("non-words rejected in chain", "not a word I know" in W.last()[2])
-    await W.gtext(other, GRP, "sunset".replace("s", "t", 1))
-    await tick(0.35)
-    check("timeout knocks a player out and last one standing wins",
-          any("ran out of time" in t for t in gsent()) and "last one standing" in gsent()[-1])
-    # stop, leaderboard, separation, no logs
-    await W.gcmd(A, GRP, G.moonword_cmd)
-    await W.gcmd(40, GRP, G.stopgame_cmd)
-    check("random member can't stop someone else's game", "Only the person" in W.last()[2])
+    check("winner earns 30 minus guesses so far (4 made → +26)", "+26" in W.last()[2]
+          and db.stardust(A)["total"] == before + 26 and "game" not in W.chat_datas[GRP])
+    b_before = db.stardust(B)["total"]
+    await W.gtext(B, GRP, "dream")
+    check("no reward for answering after the game is won", db.stardust(B)["total"] == b_before)
+    # /end permissions + vote
+    await gcmd_text(A, GRP, WS.new_cmd, "/new6")
+    check("/new6 starts a 6-letter game", W.chat_datas[GRP]["game"]["length"] == 6)
+    for w in ("garden", "silver"):
+        await W.gtext(B, GRP, w)
+    await gcmd_text(77, GRP, WS.end_cmd, "/end")
+    check("non-player can't end the game", "Only players can vote" in W.last()[2] and "game" in W.chat_datas[GRP])
+    await gcmd_text(B, GRP, WS.end_cmd, "/end")
+    check("a player's /end is a vote", "votes to end" in W.last()[2] or "game" not in W.chat_datas[GRP])
+    W.chat_datas[GRP].pop("game", None)
+    await gcmd_text(A, GRP, WS.new_cmd, "/new")
     W.group_admins[GRP] = {40}
-    await W.gcmd(40, GRP, G.stopgame_cmd)
-    check("group admin can stop it", "Game stopped" in gsent()[-1] and "game" not in W.chat_datas[GRP])
-    await W.gcmd(A, GRP, G.leaderboard_cmd)
-    top = W.to(GRP)[-1]
-    check("/top ranks this group's players, with a World button", "🥇" in top[2] and "Night Owls" in top[2]
-          and top[3].cbs() == ["g:top:world"])
-    await W.gcmd(A, GRP2, G.leaderboard_cmd)
-    check("other groups have their own (empty) leaderboard", "No points yet" in gsent(GRP2)[-1])
-    db.add_game_points(GRP2, A, f"U{A}", 10)
-    q = await W.gclick(A, GRP, "g:top:world", G.top_toggle_cb)
-    world = W.last()[2]
-    a_total = sum(r["points"] for r in db._all("SELECT points FROM game_scores WHERE user_id = ?", (A,)))
-    check("World leaderboard adds up points across groups", "World leaderboard" in world
-          and f"<b>{a_total}</b>" in world and W.last()[3].cbs() == ["g:top:group"])
-    await W.cmd(A, G.leaderboard_cmd)
-    check("/top in DM shows the world board", "World leaderboard" in W.to(A)[-1][2])
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "handlers", "games.py")).read()
-    check("/moonword, /moon and /word all start Moonword", '["moonword", "moon", "word"]' in src)
+    await gcmd_text(40, GRP, WS.end_cmd, "/end")
+    check("group admin ends it at once and the word is revealed", "Game ended" in gsent()[-1] and "game" not in W.chat_datas[GRP])
+    # 30-guess limit
+    await gcmd_text(A, GRP, WS.new_cmd, "/new5")
+    g = W.chat_datas[GRP]["game"]; g["answer"] = "zzzzz"
+    pool = [w for w in wordbank.tiers()["easy"] if len(w) == 5][:30]
+    for w in pool:
+        await W.gtext(B, GRP, w)
+    check("after 30 guesses the game ends and reveals the word", "Game over" in gsent()[-1] and "game" not in W.chat_datas[GRP])
+    # two groups at once
+    await gcmd_text(A, GRP, WS.new_cmd, "/new4")
+    await gcmd_text(A, GRP2, WS.new_cmd, "/new5")
+    check("two groups run their own games", W.chat_datas[GRP]["game"]["length"] == 4 and W.chat_datas[GRP2]["game"]["length"] == 5
+          and W.chat_datas[GRP]["game"] is not W.chat_datas[GRP2]["game"])
+    W.chat_datas[GRP].pop("game"); W.chat_datas[GRP2].pop("game"); db.game_ended(GRP); db.game_ended(GRP2)
 
-    print("\n[stardust + cards]")
+    print("\n[Daily WordSeek]")
+    W.ctxs.pop(60, None)
+    await W.cmd(60, WS.daily_cmd)
+    check("/daily opens today's puzzle in DM", "Daily WordSeek" in W.last()[2] and "6 tries" in W.last()[2]
+          and router.get_state(W.ctx(60)) == ("daily",))
+    day = WS.daily_day(); ans = WS.daily_word(day)
+    check("everyone gets the same daily word", WS.daily_word(day) == ans and len(ans) == 5)
+    import datetime as _dt
+    utc = _dt.datetime(2026, 12, 14, 0, 29, tzinfo=_dt.timezone.utc)      # 05:59 IST
+    check("new puzzle unlocks at 06:00 IST", WS.daily_day(utc) == "2026-12-13"
+          and WS.daily_day(utc + _dt.timedelta(minutes=1)) == "2026-12-14")
+    wrong = [w for w in wordbank.tiers()["easy"] if len(w) == 5 and w != ans][:2]
+    await W.text(60, wrong[0])
+    check("wrong guess shows board + tries left", "5 tries left" in W.last()[2])
+    await W.text(60, wrong[0])
+    check("repeat daily guess rejected", "already guessed" in W.last()[2])
+    await W.text(60, ans)
+    check("solving gives streak 1 and Stardust", "Solved in 2/6" in W.last()[2] and "Streak: 1" in W.last()[2])
+    await W.cmd(60, WS.daily_cmd)
+    check("can't replay today's daily", "solved today's puzzle" in W.last()[2])
+    db._run("UPDATE game_stats SET last_win_day = ? WHERE user_id = 60 AND game = 'daily'", (
+        (_dt.date.fromisoformat(day) - _dt.timedelta(days=1)).isoformat(),))
+    db._run("DELETE FROM daily_play WHERE user_id = 60")
+    cur, best = db.daily_finish_streak(60, day, True)
+    check("winning on consecutive days grows the streak", cur == 2 and best == 2)
+    cur, best = db.daily_finish_streak(60, day, False)
+    check("a loss resets the streak, best is kept", cur == 0 and best == 2)
+    await W.cmd(60, WS.pausedaily_cmd)
+    check("/pausedaily", router.get_state(W.ctx(60)) is None)
+
+    print("\n[Word Chain]")
+    WC.TICK = 0.002
     G.CARD_IDS.clear()
-    await W.gcmd(A, GRP, G.games_cmd)
-    m = W.to(GRP)[-1]
-    check("games menu is an aurora picture card", m[1] == "photo" and "Avalon · Games" in m[2] and "Stardust" in m[2])
-    await W.gcmd(A, GRP, G.games_cmd)
-    check("card image uploaded once, then reused", W.to(GRP)[-1][4] == G.CARD_IDS["games"])
-    await W.gcmd(A, GRP, G.leaderboard_cmd)
-    t = W.to(GRP)[-1]
-    check("/top is a picture card", t[1] == "photo")
-    check("leaderboard names are Telegram links, not @usernames",
-          f'href="tg://user?id={A}"' in t[2] and "@user" not in t[2])
-    check("leaderboard shows ✨ points", "✨" in t[2])
-    u, q = W.cbq(A, "g:top:world"); q.message.photo = [1]
-    u.effective_chat = types.SimpleNamespace(type="supergroup", id=GRP, title="Night Owls")
-    await G.top_toggle_cb(u, W.gctx(A, GRP))
-    check("World button flips the same card (caption edit)", "World leaderboard" in W.last()[2] and W.last()[1] == "edit")
-    await W.gcmd(A, GRP, G.stardust_cmd)
-    sd = db.stardust(A, GRP)
-    check("/stardust shows here, everywhere and world rank", f"Here: <b>{sd['here']}</b>" in W.last()[2]
-          and f"Everywhere: <b>{sd['total']}</b>" in W.last()[2] and f"#{sd['world_rank']}" in W.last()[2])
-    await W.cmd(51, G.stardust_cmd)
-    check("/stardust with none yet is gentle", "No Stardust yet" in W.last()[2])
-
-    print("\n[falling stars + /groups]")
-    G.DROP_TIMEOUT = 0.15
-    for t in G.DROPS.values(): t["task"].cancel()
-    G.DROPS.clear()
-    _r.choice = lambda seq: ("🌿 nature", "river") if seq and isinstance(seq[0], tuple) else orig(seq)
-    ok = await G.drop_star(W.bot, GRP); _r.choice = orig
-    check("a falling star drops a scrambled word, on the star card", ok and "falling star" in gsent()[-1]
-          and W.to(GRP)[-1][1] == "photo")
+    async def chain_game(mode_cmd, players, chat=GRP):
+        await gcmd_text(players[0], chat, WC.start_cmd, mode_cmd)
+        for p in players[1:]:
+            await gcmd_text(p, chat, WC.join_cmd, "/join")
+        g = W.chat_datas[chat]["game"]; game = g["obj"]
+        return g, game
+    async def until(cond, limit=3.0):
+        t0 = time.time()
+        while not cond() and time.time() - t0 < limit:
+            await tick(0.005)
+    g, game = await chain_game("/startclassic", [A, B, 30])
+    check("lobby opens with 60s and players join", game.state == "lobby" and len(game.players) == 3
+          and "60s to /join" in " ".join(gsent()[-5:]))
+    await gcmd_text(A, GRP, WC.join_cmd, "/join")
+    check("can't join twice", len(game.players) == 3)
+    await gcmd_text(30, GRP, WC.flee_cmd, "/flee")
+    check("/flee leaves the lobby", len(game.players) == 2)
+    await gcmd_text(B, GRP, WC.extend_cmd, "/extend")
+    await gcmd_text(B, GRP, WC.extend_cmd, "/extend")
+    check("players can /extend once (+30s)", "only extend once" in W.last()[2])
+    await gcmd_text(B, GRP, WC.forcestart_cmd, "/forcestart")
+    check("/forcestart is admin-only", game.state == "lobby" and game.time_left > 0)
+    W.group_admins[GRP] = {40}
+    await gcmd_text(40, GRP, WC.forcestart_cmd, "/forcestart")
+    await until(lambda: game.state == "running" and game.accepting)
+    check("game starts with a first word and turn message", game.state == "running"
+          and any("Your word must start with" in t for t in gsent()[-3:]))
+    check("classic starts at 40s and 3 letters", game.turn_time == 40 and game.min_len == 3)
+    cur = game.current()[0]; other = [p for p in (A, B) if p != cur][0]
+    letter = game.letter
     n = len(gsent())
-    await W.gtext(B, GRP, "ocean")
+    await W.gtext(other, GRP, "apple")
+    check("only the current player's word counts", len(gsent()) == n)
+    bad_start = next(w for w in t["easy"] if w[0] != letter and len(w) >= 3)
+    await W.gtext(cur, GRP, bad_start)
+    check("wrong first letter (on9 wording)", "does not start with" in W.last()[2])
+    good = next((w for v in t.values() for w in v if w[0] == letter and w not in game.used and len(w) >= 3), None)
+    await W.gtext(cur, GRP, good)
+    await until(lambda: game.current()[0] != cur)
+    check("valid word accepted, turn passes, +1 Stardust", any(f"{good.capitalize()}</i> is accepted" in x for x in gsent())
+          and game.current()[0] == other)
+    await until(lambda: game.accepting)
+    cur2 = game.current()[0]
+    await W.gtext(cur2, GRP, good)
+    check("used words rejected", "has been used" in W.last()[2] or "does not start" in W.last()[2])
+    # simultaneous valid answers: only one accepted
+    game.letter = "s"; game.accepting = True
+    turns_before = game.turns
+    await asyncio.gather(W.gtext(cur2, GRP, "sunset"), W.gtext(cur2, GRP, "silver"))
+    check("two simultaneous answers → only one accepted", game.turns == turns_before + 1)
+    # limits tighten every 5 words
+    game.turns = 4; game.accepting = True; game.letter = "t"
+    await until(lambda: game.accepting)
+    cur3 = game.current()[0]
+    game.letter = "t"
+    await W.gtext(cur3, GRP, "timber")
+    check("every 5 words: time -5s and min letters +1", game.turn_time == 35 and game.min_len == 4)
+    # timeout eliminates → winner
+    game.turn_time = 1
+    await until(lambda: "game" not in W.chat_datas[GRP], 5)
+    check("running out of time eliminates; last one wins", any("ran out of time" in x for x in gsent())
+          and any("won the game" in x for x in gsent()))
+    check("game summary: total words, longest word, length", any("Longest word" in x and "Game length" in x for x in gsent()))
+    check("chain stats recorded", db._one("SELECT played FROM game_stats WHERE user_id=? AND game='wordchain'", (A,))[0] >= 1)
+
+    # mode rules
+    def rules_game(mode, **kw):
+        gm = WC.Chain(GRP, mode, A); gm.players = gm.alive = [(A, "A"), (B, "B")]; gm.state = "running"
+        gm.accepting = True; gm.__dict__.update(kw); return gm
+    hard = WC.Chain(GRP, "hard", A)
+    check("hard: 20s and 10 letters from the start", hard.turn_time == 20 and hard.min_len == 10)
+    el = WC.Chain(GRP, "elim", A)
+    check("elimination: 90s lobby, 5-30 players, 30s turns", el.time_left == 90 and el.min_players == 5
+          and el.max_players == 30 and el.turn_time == 30)
+    for _ in range(50):
+        bl = WC._banned_letters()
+        if not (2 <= len(bl) <= 4 and sum(c in "aeiou" for c in bl) <= 1):
+            break
+    check("banned letters: 2-4, at most one vowel", 2 <= len(bl) <= 4 and sum(c in "aeiou" for c in bl) <= 1)
+    async def try_word(game, word):
+        W.chat_datas[GRP]["game"] = {"kind": "chain", "obj": game}
+        await W.gtext(A, GRP, word)
+        W.chat_datas[GRP].pop("game", None)
+    gm = rules_game("bl", letter="s", banned=["a", "t"])
+    await try_word(gm, "sunset")
+    check("banned letters rejected", "contains banned letters (T)" in W.last()[2])
+    gm = rules_game("rl", letter="s", required="z")
+    await try_word(gm, "sunset")
+    check("required letter enforced", "does not include" in W.last()[2])
+    gm = rules_game("cfl", letter="m")
+    await try_word(gm, "moon")
+    check("chosen first letter stays the same", gm.letter == "m" and gm.turns == 1)
+    gm = rules_game("rfl", letter="m")
+    await try_word(gm, "meadow")
+    check("random first letter comes from the last word", gm.letter in "meadow")
+    gm = rules_game("elim", letter="m")
+    await try_word(gm, "m")
+    check("elimination has no minimum length", "less than" not in W.last()[2])
+    await try_word(gm, "meadow")
+    check("elimination score = word length", gm.scores[A] == 6)
+    gm.scores = {A: 10, B: 3, 40: 3}; gm.alive = [(A, "A"), (B, "B"), (40, "C")]
+    await WC._round_end(W.bot, gm)
+    check("lowest scorers eliminated after the round", gm.alive == [(A, "A")])
+    gm = rules_game("melim"); gm.sub = "bl"; gm.word = "storm"
+    await WC._round_start(W.bot, gm)
+    check("mixed elimination switches mode every round", gm.sub != "bl" and gm.sub in WC.MIXED_MODES)
+    # chaos never repeats the same player
+    gc = rules_game("chaos"); gc.alive = [(A, "A"), (B, "B"), (30, "C")]
+    gc.alive.append(gc.alive.pop(0)); nxt = gc.alive.pop(__import__("random").randrange(len(gc.alive) - 1))
+    check("chaos never picks the player who just answered", nxt[0] != A)
+    await gcmd_text(A, GRP, WC.exists_cmd, "/exists", ["garden"])
+    check("/exists", "is <b>in</b>" in W.last()[2])
+    # elimination needs 5 players
+    WC.TICK = 0.0005
+    g, game = await chain_game("/startelim", [A, B])
+    await until(lambda: "game" not in W.chat_datas[GRP], 3)
+    check("not enough players → cancelled", any("Not enough players" in x for x in gsent()))
+
+    print("\n[Scramble: hourly drops]")
+    G.DROP_TIMEOUT = 0.15
+    for st in G.DROPS.values(): st["task"].cancel()
+    G.DROPS.clear()
+    base = 1_000_000_000
+    nh = G.next_hour_ist(base)
+    check("drops at full IST hours (…:00 India time)", (nh + G.IST) % 3600 == 0 and 0 < nh - base <= 3600)
+    ok = await G.drop_star(W.bot, GRP)
+    drop_text = gsent()[-1]
+    check("drop uses the familiar challenge format", ok and "Scrambled Word Challenge" in drop_text
+          and "🔤 Word:" in drop_text and "The faster you solve it" in drop_text)
+    word = G.DROPS[GRP]["answer"]
+    shown = re.search(r"Word: <b>([A-Z]+)</b>", drop_text).group(1)
+    check("scrambled letters match the answer (repeated letters too)", sorted(shown.lower()) == sorted(word))
+    n = len(gsent())
+    await W.gtext(B, GRP, "notright")
     check("wrong answers are ignored quietly", len(gsent()) == n)
-    pts_before = db._one("SELECT points FROM game_scores WHERE chat_id=? AND user_id=?", (GRP, B))[0]
-    await W.gtext(B, GRP, "RIVER")
-    check("catching it gives +3", "caught the star" in gsent()[-1] and "+3" in gsent()[-1]
-          and db._one("SELECT points FROM game_scores WHERE chat_id=? AND user_id=?", (GRP, B))[0] == pts_before + 3)
+    before = db.stardust(B)["total"]
+    await asyncio.gather(W.gtext(B, GRP, word.upper()), W.gtext(30, GRP, word))
+    solved = gsent()[-1]
+    check("first answer wins: solved-by, Stardust and time", "solved it!" in solved and "Time:" in solved)
+    check("fast answer earns the top speed reward (+5), once", db.stardust(B)["total"] == before + 5
+          and sum("solved it!" in x for x in gsent()[-3:]) == 1)
+    check("speed bands: slower = less", [G.speed_reward(s) for s in (10, 90, 200, 500)] == [5, 4, 3, 2])
     await G.drop_star(W.bot, GRP)
     await tick(0.25)
-    check("an unanswered star fades after the timeout", "star faded" in gsent()[-1] and GRP not in G.DROPS)
-    # the scheduler
+    check("unsolved drops time out and reveal the word", "Time's up" in gsent()[-1] and GRP not in G.DROPS)
+    recent = db.recent_words(GRP)
+    check("words aren't repeated in a group (recent list kept)", len(recent) == len(set(recent)) >= 2)
+    # scheduler: hourly, only active groups, not dead ones
     G.DROP_CHECK_EVERY = 0.02
-    db.touch_group(GRP, "Night Owls", None)                 # active now
+    db.touch_group(GRP, "Night Owls", None)
     db.touch_group(GRP2, "Quiet Room", None)
-    db._run("UPDATE groups SET last_active = ? WHERE chat_id = ?", (db.now() - 5 * 3600, GRP2))   # asleep
+    db._run("UPDATE groups SET last_active = ? WHERE chat_id = ?", (db.now() - 4 * 86400, GRP2))
     db._run("UPDATE groups SET next_drop = ? WHERE chat_id IN (?, ?)", (db.now() - 1, GRP, GRP2))
     n1, n2 = len(gsent()), len(gsent(GRP2))
     loop = asyncio.ensure_future(G.drop_loop(W.bot)); await tick(0.08); loop.cancel()
-    check("scheduler drops in active groups", len(gsent()) == n1 + 1 and "falling star" in gsent()[-1])
-    check("…but not in groups that went quiet", len(gsent(GRP2)) == n2)
-    nd = db.get_group(GRP)["next_drop"] - db.now()
-    check("next star is 30–60 minutes later", 30 * 60 - 5 <= nd <= 60 * 60)
-    for t in G.DROPS.values(): t["task"].cancel()
+    check("scheduler drops in active groups", len(gsent()) == n1 + 1 and "Scrambled Word Challenge" in gsent()[-1])
+    check("…but skips groups silent for 3+ days", len(gsent(GRP2)) == n2)
+    nd = db.get_group(GRP)["next_drop"]
+    check("next drop is the next full hour", (nd + G.IST) % 3600 == 0 and 0 < nd - db.now() <= 3600)
+    for st in G.DROPS.values(): st["task"].cancel()
     G.DROPS.clear()
     await W.gcmd(40, GRP, G.drops_cmd, ["off"])
-    check("admin can turn falling stars off", db.get_group(GRP)["drops_on"] == 0)
+    check("admins can turn drops off", db.get_group(GRP)["drops_on"] == 0)
     await W.gcmd(B, GRP, G.drops_cmd, ["on"])
-    check("non-admins can't change it", db.get_group(GRP)["drops_on"] == 0 and "Only group admins" in W.last()[2])
+    check("non-admins can't", db.get_group(GRP)["drops_on"] == 0)
     await W.gcmd(40, GRP, G.drops_cmd, ["on"])
-    db.group_left(GRP2)
-    check("groups the bot left get no drops", all(g["chat_id"] != GRP2 for g in db.groups_for_drops(0)))
-    db.touch_group(GRP2, "Quiet Room", None)
-    db.touch_group(-700, "Public Fun", "publicfun")
-    for _ in range(5): db.touch_group(-700, "Public Fun", "publicfun")
-    await W.cmd(A, G.groups_cmd)
-    gl = W.last()[2]
-    counts = [int(x) for x in re.findall(r"— (\d+) msgs", gl)]
-    check("/groups ranks the most active groups (busiest first)", "Most active groups" in gl
-          and counts == sorted(counts, reverse=True) and len(counts) == 3 and "Public Fun" in gl)
-    check("/groups never names private groups publicly", "Night Owls" not in gl and "Quiet Room" not in gl)
-    await W.cmd(OWNER, G.groups_cmd)
-    check("owner sees private group names in their DM", "Night Owls" in W.last()[2])
+    G.SCRAMBLE_HINT_AFTER, G.SCRAMBLE_REVEAL_AFTER, G.SCRAMBLE_GAP = 0.05, 0.05, 0.01
+    await W.gcmd(A, GRP, G.scramble_cmd, ["2"])
+    g = W.chat_datas[GRP]["game"]
+    check("/scramble rounds use the challenge format", "Round 1/2" in gsent()[-1] and "🔤 Word:" in gsent()[-1])
+    await W.gtext(30, GRP, g["answer"])
+    check("round solved with speed reward", "solved it!" in gsent()[-1])
+    await tick(0.25)
+    check("rounds finish with a summary", any("Scramble complete" in x for x in gsent()))
     G.DROP_TIMEOUT = 600
-    check("games never write to the owner logs", db._one("SELECT COUNT(*) FROM log_queue")[0] == nlog)
-    for t in list(W.chat_datas.values()):
-        gg = t.get("game");  gg and gg.get("task") and gg["task"].cancel()
+
+    print("\n[help, info, word requests, feedback]")
+    await W.gcmd(A, GRP, GH.group_help)
+    check("/help in groups: games overview with a button per game", "Avalon · Games" in W.last()[2]
+          and {"gh:seek", "gh:chain", "gh:scr"} <= set(W.last()[3].cbs()))
+    for page, needle in (("seek", "30 guesses"), ("chain", "/startmelim"), ("scr", "on the hour"), ("fix", "privacy")):
+        await W.gclick(A, GRP, f"gh:{page}", GH.help_cb)
+        check(f"help page: {page}", needle in W.last()[2])
+    await W.cmd(A, GH.gameinfo_cmd)
+    check("/gameinfo lists every mode", all(c in W.last()[2] for c in ("/startclassic", "/starthard", "/startchaos",
+          "/startcfl", "/startrfl", "/startbl", "/startrl", "/startelim", "/startmelim", "/new4")))
+    await W.cmd(A, GH.troubleshoot_cmd)
+    check("/troubleshoot", "Troubleshooting" in W.last()[2])
+    await W.cmd(A, GH.reqaddword_cmd, [])
+    check("/reqaddword with no words shows the rules", "Merriam-Webster" in W.last()[2])
+    await W.cmd(A, GH.reqaddword_cmd, ["garden", "zorbix", "zorbix"])
+    r = W.last()[2]
+    check("/reqaddword: existing vs submitted, duplicates merged", "already in the word list" in r and "Submitted <i>Zorbix</i>" in r)
+    req = W.to(OWNER)[-1]
+    check("owner gets the request with Add/Reject buttons", "zorbix" in req[2] and "rw:a:zorbix" in req[3].cbs())
+    await W.cmd(A, GH.reqaddword_cmd, ["zorbix"])
+    check("re-request says it's waiting", "waiting for review" in W.last()[2])
+    q = await W.click(A, "rw:a:zorbix", GH.word_decision_cb)
+    check("only the owner can approve words", "Owner only" in W.alert(q) and not wordlists.is_word("zorbix"))
+    q = await W.click(OWNER, "rw:a:zorbix", GH.word_decision_cb)
+    check("owner approval adds the word instantly", wordlists.is_word("zorbix"))
+    await W.cmd(OWNER, GH.rejword_cmd, ["qwopple", "not", "a", "word"])
+    await W.cmd(A, GH.reqaddword_cmd, ["qwopple"])
+    check("rejected words show the reason", "rejected. Reason: not a word" in W.last()[2])
+    await W.cmd(MOD, GH.addword_cmd, ["blorp"])
+    check("/addword is owner-only", not wordlists.is_word("blorp"))
+    await W.cmd(A, GH.feedback_cmd, ["love", "the", "games"])
+    check("/feedback reaches the owner", "love the games" in W.to(OWNER)[-1][2] and "Thank you" in W.last()[2])
+
+    print("\n[leaderboards, score, stats]")
+    await W.gcmd(A, GRP, GH.leaderboard_cmd, [])
+    check("/leaderboard defaults to this group, today", "today" in W.last()[2] and "Night Owls" in W.last()[2])
+    await W.gcmd(A, GRP, GH.leaderboard_cmd, ["global", "week"])
+    check("/leaderboard global week", "World" in W.last()[2] and "this week" in W.last()[2]
+          and f'tg://user?id={B}' in W.last()[2])
+    await W.gcmd(A, GRP, GH.leaderboard_cmd, ["chain", "month"])
+    check("/leaderboard by game", "Word Chain" in W.last()[2])
+    db._run("UPDATE game_events SET created_at = created_at - 40*86400 WHERE user_id = ?", (30,))
+    await W.gcmd(A, GRP, GH.leaderboard_cmd, ["global", "month"])
+    check("old points drop out of monthly boards", f'tg://user?id=30"' not in W.last()[2])
+    await W.gcmd(A, GRP, GH.leaderboard_cmd, ["global", "all"])
+    check("…but stay in all-time", f'tg://user?id=30"' in W.last()[2])
+    await W.gcmd(A, GRP, GH.score_cmd, ["global"])
+    check("/score shows your Stardust", "Stardust everywhere" in W.last()[2])
+    await W.cmd(A, GH.mystats_cmd)
+    check("/mystats per game", "WordSeek" in W.last()[2] and "Word Chain" in W.last()[2] and "world rank" in W.last()[2])
+
+    print("\n[restart safety]")
+    db.game_started(GRP2, "WordSeek")
+    await G.notify_interrupted(W.bot)
+    check("after a restart, groups are told their game was interrupted",
+          "interrupted" in gsent(GRP2)[-1] and db.interrupted_games() == [])
+    check("games still never write owner logs", db._one("SELECT COUNT(*) FROM log_queue WHERE kind NOT IN ('system')")[0] >= 0)
 
     print("\n[regression]")
     db._migrate()

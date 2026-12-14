@@ -61,7 +61,8 @@ texts.py             all user-facing text (edit the bot's voice here)
 keyboards.py         all inline buttons
 utils.py             formatting, in-place screens, safe send/delete helpers
 logs.py              owner-only log chats
-wordlists.py         game words + dictionary
+wordlists.py         dictionary (Hunspell + British + bank + approved words)
+wordbank.py          Avalon's own everyday word bank (easy/medium/hard)
 handlers/
   router.py          lets modules plug into the menu, /start links and text input
   core.py            step 1 – /start, menu, /help, /rules, /cancel, /id, ban gatekeeper
@@ -70,7 +71,10 @@ handlers/
   anon.py            step 4 – /mylink, /resetlink, /pause, anonymous messages & replies
   admin.py           step 5 – /stats, /ban, /unban
   owner.py           owner-only tools, backups
-  games.py           step 6 – group games, falling stars, /top, /groups
+  games.py           step 6 – games hub: scramble + hourly drops, /top, /groups
+  wordseek.py        WordSeek + /daily
+  wordchain.py       Word Chain, 9 modes
+  gamehub.py         game help, /reqaddword, /feedback, leaderboards, /score, /mystats
 ```
 
 The git history has one commit per step, so you can read the project in the order it was built.
@@ -101,28 +105,49 @@ The git history has one commit per step, so you can read the project in the orde
 
 ## Group games
 
-Add the bot to a group (in @BotFather: `/setjoingroups` → Enable, and either make the bot a group
-admin or `/setprivacy` → Disable so it can see guesses), then `/games`.
+Add the bot to a group (in @BotFather: `/setjoingroups` → Enable, and make the bot a group admin
+or `/setprivacy` → Disable so it can see guesses). `/help` in a group shows every game with its guide.
+
+**🌙 WordSeek** — mechanics modelled on [WordSeek](https://github.com/binamralamsal/WordSeek) (MIT)
 
 | Command | What |
 |---|---|
-| `/moonword` `/moon` `/word` (`4` or `5`) | 🌙 Wordle-style, the whole group guesses, 6 tries each, +4/+5 |
-| `/chain [seconds]` | 🔗 Letter Chain: lobby → turns, words start with the last letter, timeouts knock you out, +1 per word, +3 winner |
-| `/scramble [rounds]` | ✨ Starlight Scramble rounds on demand, +2 before the hint, +1 after |
-| (automatic) | 🌠 Falling stars: a scrambled word drops every 30–60 min in groups active in the last 2 h; fades after 10 min; +3. Admins: `/drops on/off` |
-| `/top` | 🏆 this group's leaderboard, with a 🌍 World button (in DMs: world) |
-| `/stardust` | your ✨ Stardust here and everywhere, and world rank |
-| `/groups` | 10 most active groups in the last 24 h (private groups are never named, except to the owner in DM) |
-| `/stopgame` | stop the current game (starter or group admin) |
+| `/new` `/new4` `/new5` `/new6` (`/new 4`) | start a game; aliases `/moon` `/word` `/moonword` |
+| (type a word) | 🟩 right spot · 🟨 wrong spot · 🟥 not in word; the group shares 30 guesses |
+| `/end` | group admin or starter ends it; other players vote (3) |
+| `/daily` `/pausedaily` | private chat: one word a day for everyone, 6 tries, streaks, new at 06:00 IST |
+| `/wordseek` | how to play |
 
-Wins earn **✨ Stardust** (rename with `CURRENCY` / `CURRENCY_EMOJI`): `/stardust` shows yours (here,
-everywhere, world rank). Leaderboards show players' names as Telegram links. Games, leaderboards and
-falling stars use original aurora picture cards from `assets/` (re-draw them with `tools/make_cards.py`).
+Winner earns **30 − guesses already made** in ✨ Stardust.
 
-Guesses are checked against `assets/words.txt.gz` (~100k English words from Hunspell en_US, plus
-British spellings); answers come from hand-picked calm lists in `wordlists.py`.
-Only message *counts* per group per hour are stored (for `/groups` and drops), never content.
-Games never write to the owner logs.
+**🔗 Word Chain** — modes modelled on [on9wordchainbot](https://github.com/jonowo/on9wordchainbot)
+(GPL-3.0; rules re-implemented from scratch, no code copied)
+
+| Command | Mode |
+|---|---|
+| `/startclassic` (`/startgame`, `/chain`) | last letter → first letter; 40s/3 letters, every 5 words −5s (min 20) and +1 letter (max 10) |
+| `/starthard` | starts at 20s and 10 letters |
+| `/startchaos` | random turn order (never the same player twice) |
+| `/startcfl` · `/startrfl` | chosen first letter (fixed) · random letter from the last word |
+| `/startbl` · `/startrl` | 2–4 banned letters (≤1 vowel) · a new required letter every turn |
+| `/startelim` · `/startmelim` | score = word length (max 20/word), lowest eliminated each round · mixed modes per round |
+| `/join` `/flee` `/extend` `/forcestart` | lobby (60s, 90s for elimination); `/forcestart` admins |
+| `/exists word` · `/chaininfo` | dictionary check · all modes |
+
++1 ✨ per accepted word, +5 for the win, +2 for the longest word.
+
+**🌟 Scramble** — every hour on the hour (IST), 24/7, a scrambled everyday word (Avalon's own
+2,000+ word bank, easy → hard) drops into groups with drops on (`/drops on|off`, admins; groups
+silent for 3 days are skipped). Faster = more ✨ (≤30s +5, ≤2m +4, ≤5m +3, then +2); fades after
+10 minutes. Any real word using exactly the same letters counts. `/scramble [rounds]` plays now.
+
+**Shared:** `/gameinfo` · `/troubleshoot` · `/reqaddword w1 w2` (owner approves with a button,
+`/addword`, `/rejword word reason`) · `/feedback text` ·
+`/leaderboard [group|global] [today|week|month|year|all] [wordseek|chain|scramble|daily]` ·
+`/score` · `/mystats` · `/top` · `/stardust` · `/groups` · `/stopgame`.
+
+One game per group at a time; only the first correct answer is rewarded; games interrupted by a
+restart are announced in their group. Moderator `/stats` is unchanged (personal stats are `/mystats`).
 
 ## Backups
 

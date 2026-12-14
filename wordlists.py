@@ -59,7 +59,19 @@ def dictionary() -> set[str]:
         with gzip.open(os.path.join(_HERE, "assets", "words.txt.gz"), "rt", encoding="utf-8") as f:
             _dictionary = set(f.read().split())
         _dictionary.update(BRITISH)
+        import wordbank
+        for block in (wordbank.EASY, wordbank.MEDIUM, wordbank.HARD):
+            _dictionary.update(w.lower() for w in block.split() if w.isalpha())
+        try:
+            import db
+            _dictionary.update(db.approved_words())
+        except Exception:
+            pass
     return _dictionary
+
+
+def add_word(w: str) -> None:
+    dictionary().add(w.lower())
 
 
 def is_word(w: str) -> bool:

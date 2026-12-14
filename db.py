@@ -120,6 +120,60 @@ CREATE INDEX IF NOT EXISTS idx_logq ON log_queue(status, next_try);
 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
+-- every Stardust award, for today/week/month/year leaderboards (game_scores keeps all-time totals)
+CREATE TABLE IF NOT EXISTS game_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id    INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    name       TEXT,
+    game       TEXT    NOT NULL,
+    points     INTEGER NOT NULL,
+    win        INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gev_time ON game_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_gev_chat ON game_events(chat_id, created_at);
+
+-- personal stats per game
+CREATE TABLE IF NOT EXISTS game_stats (
+    user_id      INTEGER NOT NULL,
+    game         TEXT    NOT NULL,
+    played       INTEGER NOT NULL DEFAULT 0,
+    wins         INTEGER NOT NULL DEFAULT 0,
+    words        INTEGER NOT NULL DEFAULT 0,
+    longest_word TEXT,
+    cur_streak   INTEGER NOT NULL DEFAULT 0,
+    best_streak  INTEGER NOT NULL DEFAULT 0,
+    last_win_day TEXT,
+    PRIMARY KEY (user_id, game)
+);
+
+-- /daily: one puzzle per day per person
+CREATE TABLE IF NOT EXISTS daily_play (
+    user_id INTEGER NOT NULL,
+    day     TEXT    NOT NULL,
+    guesses TEXT    NOT NULL DEFAULT '',
+    done    INTEGER NOT NULL DEFAULT 0,
+    won     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day)
+);
+
+-- /reqaddword
+CREATE TABLE IF NOT EXISTS word_requests (
+    word       TEXT PRIMARY KEY,
+    user_id    INTEGER,
+    status     TEXT NOT NULL DEFAULT 'pending',   -- pending | accepted | rejected
+    reason     TEXT,
+    created_at INTEGER NOT NULL
+);
+
+-- games running right now (so a restart can tell those groups their game was interrupted)
+CREATE TABLE IF NOT EXISTS active_games (
+    chat_id    INTEGER PRIMARY KEY,
+    kind       TEXT NOT NULL,
+    started_at INTEGER NOT NULL
+);
+
 -- groups the bot is in (for falling-star drops and /groups)
 CREATE TABLE IF NOT EXISTS groups (
     chat_id     INTEGER PRIMARY KEY,
@@ -177,6 +231,7 @@ def init() -> None:
 NEW_COLUMNS = {
     "users": (("username", "TEXT"), ("name", "TEXT"), ("last_seen", "INTEGER")),
     "confessions": (("mood", "TEXT"),),
+    "groups": (("recent_words", "TEXT"),),
     "messages": (("confession_id", "INTEGER"), ("delivered_msg_id", "INTEGER"),
                  ("unsent", "INTEGER NOT NULL DEFAULT 0"), ("media_kind", "TEXT"),
                  ("media_file_id", "TEXT")),
@@ -602,11 +657,146 @@ def revive_dead_logs() -> int:
 
 # ---------------------------------------------------------------- group games
 
-def add_game_points(chat_id: int, user_id: int, name: str, points: int, win: bool = False) -> None:
-    _run("INSERT INTO game_scores(chat_id, user_id, name, points, wins) VALUES (?, ?, ?, ?, ?) "
-         "ON CONFLICT(chat_id, user_id) DO UPDATE SET name = excluded.name, "
-         "points = points + excluded.points, wins = wins + excluded.wins",
-         (chat_id, user_id, name, points, int(win)))
+def add_game_points(chat_id: int, user_id: int, name: str, points: int, win: bool = False,
+                    game: str = "misc") -> None:
+    """The ONE place Stardust is awarded: all-time totals + a dated event for period boards."""
+    with _lock:
+        _conn.execute("INSERT INTO game_scores(chat_id, user_id, name, points, wins) VALUES (?, ?, ?, ?, ?) "
+                      "ON CONFLICT(chat_id, user_id) DO UPDATE SET name = excluded.name, "
+                      "points = points + excluded.points, wins = wins + excluded.wins",
+                      (chat_id, user_id, name, points, int(win)))
+        _conn.execute("INSERT INTO game_events(chat_id, user_id, name, game, points, win, created_at) "
+                      "VALUES (?, ?, ?, ?, ?, ?, ?)", (chat_id, user_id, name, game, points, int(win), now()))
+        _conn.commit()
+
+
+PERIOD_DAYS = {"today": 1, "week": 7, "month": 30, "year": 365}
+
+
+def _period_start(period: str) -> int:
+    """Start of the period in IST: today = since local midnight, week/month/year = rolling."""
+    ist = 330 * 60
+    if period == "today":
+        return ((now() + ist) // 86400) * 86400 - ist
+    return now() - PERIOD_DAYS.get(period, 0) * 86400
+
+
+def period_leaderboard(scope: str, period: str, chat_id: int | None, game: str | None = None, limit: int = 10):
+    if period == "all" and not game:
+        return game_leaderboard(chat_id, limit) if scope == "group" else world_leaderboard(limit)
+    where, args = ["created_at >= ?"], [_period_start(period) if period != "all" else 0]
+    if scope == "group":
+        where.append("chat_id = ?"); args.append(chat_id)
+    if game:
+        where.append("game = ?"); args.append(game)
+    return _all(f"SELECT user_id, MAX(name) AS name, SUM(points) AS points, SUM(win) AS wins FROM game_events "
+                f"WHERE {' AND '.join(where)} GROUP BY user_id HAVING SUM(points) > 0 "
+                f"ORDER BY points DESC, wins DESC LIMIT ?", (*args, limit))
+
+
+def user_period_score(user_id: int, scope: str, period: str, chat_id: int | None) -> dict:
+    where, args = ["user_id = ?", "created_at >= ?"], [user_id, _period_start(period) if period != "all" else 0]
+    if scope == "group":
+        where.append("chat_id = ?"); args.append(chat_id)
+    row = _one(f"SELECT COALESCE(SUM(points),0) AS p, COALESCE(SUM(win),0) AS w FROM game_events "
+               f"WHERE {' AND '.join(where)}", args)
+    return {"points": row["p"], "wins": row["w"]}
+
+
+def record_game(user_id: int, game: str, won: bool = False, words: int = 0, longest: str | None = None,
+                played: bool = True) -> None:
+    """Personal stats per game. Win streak = consecutive games won."""
+    with _lock:
+        _conn.execute("INSERT OR IGNORE INTO game_stats(user_id, game) VALUES (?, ?)", (user_id, game))
+        row = _conn.execute("SELECT * FROM game_stats WHERE user_id = ? AND game = ?", (user_id, game)).fetchone()
+        cur = row["cur_streak"] + 1 if won else (0 if played else row["cur_streak"])
+        best = max(row["best_streak"], cur)
+        longest_word = row["longest_word"] or ""
+        if longest and len(longest) > len(longest_word):
+            longest_word = longest
+        _conn.execute("UPDATE game_stats SET played = played + ?, wins = wins + ?, words = words + ?, "
+                      "longest_word = ?, cur_streak = ?, best_streak = ? WHERE user_id = ? AND game = ?",
+                      (int(played), int(won), words, longest_word or None, cur, best, user_id, game))
+        _conn.commit()
+
+
+def user_game_stats(user_id: int):
+    return _all("SELECT * FROM game_stats WHERE user_id = ? ORDER BY game", (user_id,))
+
+
+# ---- /daily
+def daily_get(user_id: int, day: str):
+    return _one("SELECT * FROM daily_play WHERE user_id = ? AND day = ?", (user_id, day))
+
+
+def daily_save(user_id: int, day: str, guesses: list[str], done: bool, won: bool) -> None:
+    _run("INSERT INTO daily_play(user_id, day, guesses, done, won) VALUES (?, ?, ?, ?, ?) "
+         "ON CONFLICT(user_id, day) DO UPDATE SET guesses = excluded.guesses, done = excluded.done, "
+         "won = excluded.won", (user_id, day, ",".join(guesses), int(done), int(won)))
+
+
+def daily_finish_streak(user_id: int, day: str, won: bool) -> tuple[int, int]:
+    """Daily streak: +1 if yesterday was also won, reset to 0 on a loss."""
+    import datetime as _dt
+    with _lock:
+        _conn.execute("INSERT OR IGNORE INTO game_stats(user_id, game) VALUES (?, 'daily')", (user_id,))
+        row = _conn.execute("SELECT * FROM game_stats WHERE user_id = ? AND game = 'daily'", (user_id,)).fetchone()
+        yesterday = (_dt.date.fromisoformat(day) - _dt.timedelta(days=1)).isoformat()
+        if won:
+            cur = row["cur_streak"] + 1 if row["last_win_day"] == yesterday else 1
+        else:
+            cur = 0
+        best = max(row["best_streak"], cur)
+        _conn.execute("UPDATE game_stats SET played = played + 1, wins = wins + ?, cur_streak = ?, best_streak = ?, "
+                      "last_win_day = CASE WHEN ? THEN ? ELSE last_win_day END WHERE user_id = ? AND game = 'daily'",
+                      (int(won), cur, best, int(won), day, user_id))
+        _conn.commit()
+        return cur, best
+
+
+# ---- word requests
+def word_request_status(word: str):
+    return _one("SELECT * FROM word_requests WHERE word = ?", (word,))
+
+
+def add_word_request(word: str, user_id: int) -> None:
+    _run("INSERT OR IGNORE INTO word_requests(word, user_id, created_at) VALUES (?, ?, ?)", (word, user_id, now()))
+
+
+def decide_word(word: str, accept: bool, reason: str | None = None) -> None:
+    _run("INSERT INTO word_requests(word, status, reason, created_at) VALUES (?, ?, ?, ?) "
+         "ON CONFLICT(word) DO UPDATE SET status = excluded.status, reason = excluded.reason",
+         (word, "accepted" if accept else "rejected", reason, now()))
+
+
+def approved_words() -> list[str]:
+    return [r[0] for r in _all("SELECT word FROM word_requests WHERE status = 'accepted'")]
+
+
+# ---- running games (restart safety)
+def game_started(chat_id: int, kind: str) -> None:
+    _run("INSERT OR REPLACE INTO active_games(chat_id, kind, started_at) VALUES (?, ?, ?)", (chat_id, kind, now()))
+
+
+def game_ended(chat_id: int) -> None:
+    _run("DELETE FROM active_games WHERE chat_id = ?", (chat_id,))
+
+
+def interrupted_games():
+    rows = _all("SELECT * FROM active_games")
+    _run("DELETE FROM active_games")
+    return rows
+
+
+# ---- scramble: don't repeat words in a group
+def recent_words(chat_id: int) -> list[str]:
+    row = _one("SELECT recent_words FROM groups WHERE chat_id = ?", (chat_id,))
+    return (row["recent_words"] or "").split(",") if row and row["recent_words"] else []
+
+
+def push_recent_word(chat_id: int, word: str, keep: int = 400) -> None:
+    words = [w for w in recent_words(chat_id) if w and w != word][-(keep - 1):] + [word]
+    _run("UPDATE groups SET recent_words = ? WHERE chat_id = ?", (",".join(words), chat_id))
 
 
 def world_leaderboard(limit: int = 10):
