@@ -530,7 +530,7 @@ async def run():
     check("not enough players → cancelled", any("Not enough players" in x for x in gsent()))
 
     print("\n[Scramble: hourly drops]")
-    G.DROP_TIMEOUT = 0.15
+    G.DROP_TIMEOUT, G.DROP_HINTS = 0.15, (0.04, 0.08)
     for st in G.DROPS.values(): st["task"].cancel()
     G.DROPS.clear()
     base = 1_000_000_000
@@ -554,8 +554,16 @@ async def run():
           and sum("solved it!" in x for x in gsent()[-3:]) == 1)
     check("speed bands: slower = less", [G.speed_reward(s) for s in (10, 90, 200, 500)] == [5, 4, 3, 2])
     await G.drop_star(W.bot, GRP)
+    w2 = G.DROPS[GRP]["answer"]
     await tick(0.25)
+    hints = [x for x in gsent()[-3:] if "Hint:" in x]
+    check("drops give two hints: first letter, then first + last",
+          len(hints) == 2 and hints[0].count("_") == len(w2) - 1 and hints[1].count("_") == len(w2) - 2
+          and w2[-1].upper() + "</code>" in hints[1])
     check("unsolved drops time out and reveal the word", "Time's up" in gsent()[-1] and GRP not in G.DROPS)
+    picks = __import__("collections").Counter(
+        next(t for t, ws in wordbank.tiers().items() if w in ws) for w in (G.pick_word(-999) for _ in range(300)))
+    check("mostly easy words (4–5 letters), hard ones rare", picks["easy"] > 160 and picks["hard"] < 40)
     recent = db.recent_words(GRP)
     check("words aren't repeated in a group (recent list kept)", len(recent) == len(set(recent)) >= 2)
     # scheduler: hourly, only active groups, not dead ones
@@ -566,7 +574,7 @@ async def run():
     db._run("UPDATE groups SET next_drop = ? WHERE chat_id IN (?, ?)", (db.now() - 1, GRP, GRP2))
     n1, n2 = len(gsent()), len(gsent(GRP2))
     loop = asyncio.ensure_future(G.drop_loop(W.bot)); await tick(0.08); loop.cancel()
-    check("scheduler drops in active groups", len(gsent()) == n1 + 1 and "Scrambled Word Challenge" in gsent()[-1])
+    check("scheduler drops in active groups", sum("Scrambled Word Challenge" in x for x in gsent()[n1:]) == 1)
     check("…but skips groups silent for 3+ days", len(gsent(GRP2)) == n2)
     nd = db.get_group(GRP)["next_drop"]
     check("next drop is the next full hour", (nd + G.IST) % 3600 == 0 and 0 < nd - db.now() <= 3600)
@@ -585,7 +593,7 @@ async def run():
     check("round solved with speed reward", "solved it!" in gsent()[-1])
     await tick(0.25)
     check("rounds finish with a summary", any("Scramble complete" in x for x in gsent()))
-    G.DROP_TIMEOUT = 600
+    G.DROP_TIMEOUT, G.DROP_HINTS = 600, (120, 300)
 
     print("\n[help, info, word requests, feedback]")
     await W.gcmd(A, GRP, GH.group_help)

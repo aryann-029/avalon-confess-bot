@@ -40,7 +40,7 @@ from handlers import router
 from utils import HTML, NO_PREVIEW, respond
 
 # Timings (seconds) — module constants so they're easy to tune
-SCRAMBLE_HINT_AFTER = 20
+SCRAMBLE_HINT_AFTER = 15
 SCRAMBLE_REVEAL_AFTER = 25
 SCRAMBLE_GAP = 3
 DROP_TIMEOUT = 10 * 60            # a scramble drop fades after 10 minutes
@@ -50,7 +50,9 @@ IST = 330 * 60
 # faster answers earn more: (answered within N seconds, Stardust)
 SPEED_REWARDS = [(30, 5), (120, 4), (300, 3), (DROP_TIMEOUT, 2)]
 # how often each difficulty is picked
-TIER_WEIGHTS = {"easy": 50, "medium": 35, "hard": 15}
+TIER_WEIGHTS = {"easy": 65, "medium": 30, "hard": 5}
+# hourly drops: first-letter hint, then first + last letter (seconds after posting)
+DROP_HINTS = (120, 300)
 DROPS: dict[int, dict] = {}       # chat_id -> active scramble drop
 
 GROUPS = filters.ChatType.GROUPS
@@ -366,7 +368,7 @@ async def _scramble_timer(context, chat_id, g, round_no):
         return
     g["hinted"] = True
     w = g["answer"]
-    await _say(context.bot, chat_id, f"💡 <b>Hint:</b> <code>{w[0].upper()} {' '.join('_' * (len(w) - 1))}</code>")
+    await _say(context.bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(w)}</code>")
     await asyncio.sleep(SCRAMBLE_REVEAL_AFTER)
     if context.chat_data.get("game") is not g or g["round"] != round_no or g["solved"]:
         return
@@ -436,8 +438,20 @@ async def drop_star(bot, chat_id: int) -> bool:
     return True
 
 
+def hint_pattern(word: str, last: bool = False) -> str:
+    middle = ["_"] * (len(word) - 2)
+    return " ".join([word[0].upper(), *middle, word[-1].upper() if last else "_"])
+
+
 async def _drop_timeout(bot, chat_id, star):
-    await asyncio.sleep(DROP_TIMEOUT)
+    waited = 0
+    for i, at in enumerate(DROP_HINTS):
+        await asyncio.sleep(at - waited)
+        waited = at
+        if DROPS.get(chat_id) is not star:
+            return
+        await _say(bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(star['answer'], last=i > 0)}</code>")
+    await asyncio.sleep(DROP_TIMEOUT - waited)
     if DROPS.get(chat_id) is star:
         DROPS.pop(chat_id, None)
         await _say(bot, chat_id, f"🌫 Time's up — the word was <b>{star['answer'].upper()}</b>.")
