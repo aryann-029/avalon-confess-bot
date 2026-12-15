@@ -107,10 +107,22 @@ async def help_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await respond(update, PAGES[page](), help_markup() if page == "menu" else back_markup())
 
 
+GAMEINFO = (
+    "🎮 <b>Avalon Games</b>\n\n"
+    "🌙 <b>WordSeek</b> — guess the hidden word\n"
+    "/new · /new4 · /new6 · /daily\n\n"
+    "🔗 <b>Word Chain</b> — next word starts with the last letter\n"
+    "/startclassic · /starthard · /startchaos\n"
+    "/startcfl · /startrfl · /startbl · /startrl\n"
+    "/startelim · /startmelim\n\n"
+    "🌟 <b>Scramble</b> — unscramble the word\n"
+    "/scramble · drops every hour\n\n"
+    "📖 Full guides: /wordseek · /chaininfo · /scrambleinfo"
+)
+
+
 async def gameinfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(
-        wordseek.HOW_TO + "\n\n━━━━━━━━━━\n\n" + wordchain.INFO + "\n\n━━━━━━━━━━\n\n" + SCRAMBLE_INFO,
-        parse_mode=HTML)
+    await update.effective_message.reply_text(GAMEINFO, parse_mode=HTML)
 
 
 async def scrambleinfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
