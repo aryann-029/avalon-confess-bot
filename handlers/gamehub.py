@@ -18,7 +18,8 @@ import db
 import logs
 import wordlists
 from handlers import router, wordchain, wordseek
-from handlers.games import CUR, CURN, DROP_TIMEOUT, SPEED_REWARDS, _board, mention
+from handlers.games import (CUR, CURN, DROP_HINTS, DROP_TIMEOUT, SCRAMBLE_HINT_AFTER, SPEED_REWARDS,
+                            _board, mention)
 from utils import HTML, respond, safe_send
 
 SCRAMBLE_INFO = (
@@ -27,8 +28,9 @@ SCRAMBLE_INFO = (
     "from easy to tricky. Type the right word first to win.\n\n"
     f"{CUR} <b>Faster = more {CURN}:</b> "
     + " · ".join(f"≤{s // 60}m: +{p}" if s >= 60 else f"≤{s}s: +{p}" for s, p in SPEED_REWARDS)
-    + f"\nUnsolved words fade after {DROP_TIMEOUT // 60} minutes.\n\n"
-    "/scramble [rounds] — play rounds now (hint after 20s)\n"
+    + f"\n💡 Hints at {DROP_HINTS[0] // 60} and {DROP_HINTS[1] // 60} minutes · "
+    f"unsolved words fade after {DROP_TIMEOUT // 60} minutes.\n\n"
+    f"/scramble [rounds] — play rounds now (hint after {SCRAMBLE_HINT_AFTER}s)\n"
     "/drops on · /drops off — hourly drops (group admins)"
 )
 
@@ -107,22 +109,42 @@ async def help_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await respond(update, PAGES[page](), help_markup() if page == "menu" else back_markup())
 
 
-GAMEINFO = (
-    "🎮 <b>Avalon Games</b>\n\n"
-    "🌙 <b>WordSeek</b> — guess the hidden word\n"
-    "/new · /new4 · /new6 · /daily\n\n"
-    "🔗 <b>Word Chain</b> — next word starts with the last letter\n"
-    "/startclassic · /starthard · /startchaos\n"
-    "/startcfl · /startrfl · /startbl · /startrl\n"
-    "/startelim · /startmelim\n\n"
-    "🌟 <b>Scramble</b> — unscramble the word\n"
-    "/scramble · drops every hour\n\n"
-    "📖 Full guides: /wordseek · /chaininfo · /scrambleinfo"
-)
+def styled(text: str, data: str, style: str | None = None) -> Btn:
+    """Inline button with a Telegram colour (Bot API 9.4: "success" = green; None = default grey)."""
+    if not style:
+        return Btn(text, callback_data=data)
+    try:
+        return Btn(text, callback_data=data, style=style)
+    except TypeError:                      # older python-telegram-bot: send the field as-is
+        return Btn(text, callback_data=data, api_kwargs={"style": style})
+
+
+def info_pages() -> list[str]:
+    return [wordseek.HOW_TO, wordchain.INFO, SCRAMBLE_INFO, SCORES_INFO]
+
+
+def info_page(n: int) -> tuple[str, Markup]:
+    pages = info_pages()
+    n %= len(pages)
+    text = f"{pages[n]}\n\n<i>Page {n + 1}/{len(pages)}</i>"
+    prev_n, next_n = (n - 1) % len(pages), (n + 1) % len(pages)
+    return text, Markup([[styled("‹ Previous", f"gi:{prev_n}"), styled("Next ›", f"gi:{next_n}", "success")]])
 
 
 async def gameinfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.effective_message.reply_text(GAMEINFO, parse_mode=HTML)
+    text, markup = info_page(0)
+    await update.effective_message.reply_text(text, parse_mode=HTML, reply_markup=markup)
+
+
+async def gameinfo_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    text, markup = info_page(int(query.data.split(":")[1]))
+    try:
+        await query.edit_message_text(text, parse_mode=HTML, reply_markup=markup)
+    except Exception as e:                 # same page tapped twice → "message is not modified"
+        if "not modified" not in str(e).lower():
+            raise
 
 
 async def scrambleinfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -327,5 +349,6 @@ def register(app):
     app.add_handler(CommandHandler("leaderboard", leaderboard_cmd))
     app.add_handler(CommandHandler("score", score_cmd))
     app.add_handler(CommandHandler("mystats", mystats_cmd))
+    app.add_handler(CallbackQueryHandler(gameinfo_cb, pattern=r"^gi:\d$"))
     app.add_handler(CallbackQueryHandler(help_cb, pattern=r"^gh:(seek|chain|scr|fix|scores|menu)$"))
     app.add_handler(CallbackQueryHandler(word_decision_cb, pattern=r"^rw:[ar]:[a-z]+$"))

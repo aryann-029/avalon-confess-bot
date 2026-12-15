@@ -611,8 +611,19 @@ async def run():
         await W.gclick(A, GRP, f"gh:{page}", GH.help_cb)
         check(f"help page: {page}", needle in W.last()[2])
     await W.cmd(A, GH.gameinfo_cmd)
-    check("/gameinfo lists every mode", all(c in W.last()[2] for c in ("/startclassic", "/starthard", "/startchaos",
-          "/startcfl", "/startrfl", "/startbl", "/startrl", "/startelim", "/startmelim", "/new4")))
+    first = W.last()
+    check("/gameinfo opens on page 1 with Previous / Next (green)", "Page 1/4" in first[2] and "/new4" in first[2]
+          and first[3].cbs() == ["gi:3", "gi:1"] and first[3].rows[0][1].style == "success"
+          and first[3].rows[0][0].style is None)
+    seen = []
+    for n in range(4):
+        await W.gclick(A, GRP, f"gi:{n}", GH.gameinfo_cb)
+        seen.append(W.last()[2])
+    allp = "".join(seen)
+    check("pages cover every game and mode", all(c in allp for c in ("/startclassic", "/starthard", "/startchaos",
+          "/startcfl", "/startrfl", "/startbl", "/startrl", "/startelim", "/startmelim", "/new4", "/scramble",
+          "/leaderboard")) and "Page 4/4" in seen[3])
+    check("each page is one short screen", max(len(x) for x in seen) < 1200)
     await W.cmd(A, GH.troubleshoot_cmd)
     check("/troubleshoot", "Troubleshooting" in W.last()[2])
     await W.cmd(A, GH.reqaddword_cmd, [])

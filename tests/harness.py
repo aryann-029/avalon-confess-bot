@@ -11,7 +11,8 @@ def setup(db_path, old_schema_sql=None, **env):
                                CHANNEL_ID="@chan", DB_PATH=db_path), **env})
     tg = types.ModuleType("telegram")
     class Btn:
-        def __init__(self, text, callback_data=None, url=None): self.text, self.cb, self.url = text, callback_data, url
+        def __init__(self, text, callback_data=None, url=None, style=None, api_kwargs=None):
+            self.text, self.cb, self.url, self.style = text, callback_data, url, style
     class Markup:
         def __init__(self, rows): self.rows = rows
         def cbs(self): return [b.cb for r in self.rows for b in r]
