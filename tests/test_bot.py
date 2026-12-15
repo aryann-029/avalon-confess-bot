@@ -595,6 +595,14 @@ async def run():
     check("rounds finish with a summary", any("Scramble complete" in x for x in gsent()))
     G.DROP_TIMEOUT, G.DROP_HINTS = 600, (120, 300)
 
+    print("\n[games menu buttons]")
+    W.chat_datas[GRP].pop("game", None)
+    for btn, n in (("g:mw4", 4), ("g:mw6", 6)):
+        await W.gclick(A, GRP, btn, G.menu_cb)
+        g = W.chat_datas[GRP].get("game") or {}
+        check(f"menu button {btn} starts a {n}-letter WordSeek", g.get("kind") == "seek" and g.get("length") == n)
+        G._end(W.gctx(A, GRP), GRP); W.chat_datas[GRP].pop("game", None)
+
     print("\n[help, info, word requests, feedback]")
     await W.gcmd(A, GRP, GH.group_help)
     check("/help in groups: games overview with a button per game", "Avalon · Games" in W.last()[2]

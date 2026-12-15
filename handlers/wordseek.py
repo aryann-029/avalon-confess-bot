@@ -84,6 +84,12 @@ async def new_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     cmd = (update.effective_message.text or "/new").split()[0].split("@")[0].lower()
     arg = (context.args or [""])[0]
     length = int(cmd[-1]) if cmd[-1] in "456" else int(arg) if arg in ("4", "5", "6") else 5
+    await start_seek(update, context, length)
+
+
+async def start_seek(update: Update, context: ContextTypes.DEFAULT_TYPE, length: int):
+    """Start a WordSeek game (from /new… or a games-menu button)."""
+    chat = update.effective_chat
     g = context.chat_data.get("game")
     if g:
         if g.get("kind") == "seek":

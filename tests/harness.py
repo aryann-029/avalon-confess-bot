@@ -110,6 +110,8 @@ class World:
         async def edit_cap(caption=None, **kw): self.screens.append((uid, "edit", caption, kw.get("reply_markup")))
         q.edit_message_caption = edit_cap
         q.get_bot = lambda: self.bot
+        def _frozen(_self, _v): raise AttributeError("Attribute `text` of class `Message` can't be set!")
+        type(q.message).text = property(lambda _self: None, _frozen)   # like real Telegram Messages
         return types.SimpleNamespace(effective_user=q.from_user, effective_message=q.message, message=None,
                                      callback_query=q, effective_chat=types.SimpleNamespace(type="private", id=uid)), q
     async def gk(self, u, uid): await self.core.gatekeeper(u, self.ctx(uid))

@@ -270,9 +270,7 @@ async def menu_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await leaderboard_cmd(update, context)
     if action in ("mw4", "mw5", "mw6"):
         from handlers import wordseek
-        update.effective_message.text = f"/new{action[2]}"
-        context.args = []
-        await wordseek.new_cmd(update, context)
+        await wordseek.start_seek(update, context, int(action[2]))
     elif action == "scr":
         await start_scramble(update, context, 5)
     elif action == "chain":
