@@ -229,7 +229,7 @@ def init() -> None:
 
 
 NEW_COLUMNS = {
-    "users": (("username", "TEXT"), ("name", "TEXT"), ("last_seen", "INTEGER")),
+    "users": (("username", "TEXT"), ("name", "TEXT"), ("last_seen", "INTEGER"), ("started_at", "INTEGER")),
     "confessions": (("mood", "TEXT"),),
     "groups": (("recent_words", "TEXT"),),
     "messages": (("confession_id", "INTEGER"), ("delivered_msg_id", "INTEGER"),
@@ -245,6 +245,9 @@ def _migrate() -> None:
         for column, kind in columns:
             if column not in have:
                 _conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                if (table, column) == ("users", "started_at"):
+                    # people already in the database aren't "new" — don't announce them all at once
+                    _conn.execute("UPDATE users SET started_at = joined_at")
 
 
 def now() -> int:
@@ -281,6 +284,16 @@ def add_user(user_id: int, username: str | None = None, name: str | None = None)
                           (username, name, now(), user_id))
         _conn.commit()
         return is_new
+
+
+def mark_started(user_id: int) -> bool:
+    """True the first time this person uses the bot in private chat (not just a group game)."""
+    return _run("UPDATE users SET started_at = ? WHERE user_id = ? AND started_at IS NULL",
+                (now(), user_id)).rowcount > 0
+
+
+def started_count() -> int:
+    return _one("SELECT COUNT(*) FROM users WHERE started_at IS NOT NULL")[0]
 
 
 def all_user_ids() -> list[int]:

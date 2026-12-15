@@ -77,7 +77,9 @@ async def run():
     await W.click(77, "br:0", browse.browse_cb)
     await W.click(77, "menu:mylink", core.menu_cb)
     await W.click(77, "noop", core.noop_cb)
-    check("/start, /help, menus, reader, inbox open: zero log entries", logs_since(n0) == 0, logs_since(n0))
+    newu = [x for x in W.to(-1003) if "New user" in str(x[2])]
+    check("/start logs only a one-time 'New user' line; help, menus, reader, inbox: nothing",
+          logs_since(n0) == 1 and len(newu) == 1 and "77" in newu[-1][2], logs_since(n0))
     check("but the owner-only name mapping is kept", db.get_user(77)["name"] == "User 77")
 
     print("\n[test 1-3: A sends B a text]")
@@ -671,6 +673,19 @@ async def run():
     check("after a restart, groups are told their game was interrupted",
           "interrupted" in gsent(GRP2)[-1] and db.interrupted_games() == [])
     check("games still never write owner logs", db._one("SELECT COUNT(*) FROM log_queue WHERE kind NOT IN ('system')")[0] >= 0)
+
+    print("\n[new-user log]")
+    def newlogs(): return [x[2] for x in W.to(-1003) if "New user" in str(x[2])]
+    n0 = len(newlogs())
+    u = W.upd(9001, "/start"); await W.gk(u, 9001)
+    check("first private use → one 'New user' system log with identity",
+          len(newlogs()) == n0 + 1 and "9001" in newlogs()[-1] and "started the bot" in newlogs()[-1])
+    u = W.upd(9001, "/start"); await W.gk(u, 9001)
+    check("…only once per person", len(newlogs()) == n0 + 1)
+    await W.gtext(9002, GRP, "hello")
+    check("group-only players aren't logged as new users", len(newlogs()) == n0 + 1)
+    u = W.upd(9002, "/start abc123"); await W.gk(u, 9002)
+    check("…until they open the bot (via a link here)", len(newlogs()) == n0 + 2 and "opened a link" in newlogs()[-1])
 
     print("\n[regression]")
     db._migrate()

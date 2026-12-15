@@ -24,11 +24,20 @@ PRIVATE = filters.ChatType.PRIVATE
 
 async def gatekeeper(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Runs before every other handler: keeps the owner-only name mapping current and stops
-    banned users. Logs nothing (opening the bot or browsing is not logged)."""
+    banned users. Logs one "New user" line the first time someone uses the bot privately; opening
+    menus and browsing are not logged."""
     user = update.effective_user
     if user is None or user.is_bot:
         return
     db.add_user(user.id, user.username, user.full_name)
+    chat = update.effective_chat
+    if chat and chat.type == ChatType.PRIVATE and db.mark_started(user.id):
+        msg = update.effective_message
+        text = (msg.text or "") if msg else ""
+        how = "opened a link" if text.startswith("/start ") and text.split(maxsplit=1)[1:] else "started the bot"
+        await logs.send(context.bot, "system",
+                        f"👤 <b>New user</b> · {how}\n{logs.who(user.id)}\n"
+                        f"🕒 {logs.stamp()} · users: <b>{db.started_count()}</b>")
     if user.id in config.ADMIN_IDS or not db.is_banned(user.id):
         return
     if update.callback_query:
