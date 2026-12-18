@@ -11,6 +11,7 @@ from telegram import InlineKeyboardButton as Btn
 from telegram import InlineKeyboardMarkup as Markup
 from telegram import Update
 from telegram.constants import ChatType
+from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler, ContextTypes
 
 import config
@@ -57,16 +58,22 @@ REQ_RULES = (
 )
 
 
-def help_markup():
-    return Markup([
+def help_markup(private: bool = False):
+    rows = [
         [Btn("🌙 WordSeek", callback_data="gh:seek"), Btn("🔗 Word Chain", callback_data="gh:chain")],
         [Btn("🌟 Scramble", callback_data="gh:scr"), Btn("🛠 Troubleshoot", callback_data="gh:fix")],
         [Btn("🏆 Scores & leaderboards", callback_data="gh:scores")],
-    ])
+    ]
+    if private:
+        rows.append([Btn("🌙 Home", callback_data="menu:home")])
+    return Markup(rows)
 
 
-def back_markup():
-    return Markup([[Btn("‹ All games", callback_data="gh:menu")]])
+def back_markup(private: bool = False):
+    row = [Btn("‹ All games", callback_data="gh:menu")]
+    if private:
+        row.append(Btn("🌙 Home", callback_data="menu:home"))
+    return Markup([row])
 
 
 SCORES_INFO = (
@@ -100,13 +107,14 @@ async def group_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 @router.on_menu("gamehelp")
 async def help_page_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await respond(update, HELP_OVERVIEW, help_markup())
+    await respond(update, HELP_OVERVIEW, help_markup(update.effective_chat.type == ChatType.PRIVATE))
 
 
 async def help_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     page = update.callback_query.data.split(":")[1]
     await update.callback_query.answer()
-    await respond(update, PAGES[page](), help_markup() if page == "menu" else back_markup())
+    private = update.effective_chat.type == ChatType.PRIVATE
+    await respond(update, PAGES[page](), help_markup(private) if page == "menu" else back_markup(private))
 
 
 def styled(text: str, data: str, style: str | None = None) -> Btn:
@@ -161,12 +169,17 @@ def _clean_words(args) -> list[str]:
     return list(dict.fromkeys(w.lower() for w in (args or []) if w.isalpha() and 2 <= len(w) <= 30))
 
 
+REQUESTS_PER_DAY = 20      # per person, so nobody can flood the owner's DMs
+FEEDBACK_EVERY = 60        # seconds between two /feedback messages from the same person
+
+
 async def reqaddword_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     words = _clean_words(context.args)
     if not words:
         return await update.effective_message.reply_text(REQ_RULES, parse_mode=HTML)
     user = update.effective_user
-    existing, rejected, pending, submitted = [], [], [], []
+    room = REQUESTS_PER_DAY - db.word_requests_since(user.id, db.now() - 86400)
+    existing, rejected, pending, submitted, over = [], [], [], [], []
     for w in words[:20]:
         if wordlists.is_word(w):
             existing.append(w)
@@ -176,6 +189,10 @@ async def reqaddword_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             rejected.append((w, st["reason"]))
         elif st and st["status"] == "pending":
             pending.append(w)
+        elif st and st["status"] == "accepted":
+            existing.append(w)
+        elif len(submitted) >= room:
+            over.append(w)
         else:
             db.add_word_request(w, user.id)
             submitted.append(w)
@@ -189,18 +206,27 @@ async def reqaddword_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.append(", ".join(f"<i>{w.capitalize()}</i>" for w in pending) + " — already waiting for review.")
     for w, reason in rejected:
         lines.append(f"<i>{w.capitalize()}</i> was rejected" + (f". Reason: {html.escape(reason)}." if reason else "."))
+    if over:
+        lines.append(f"⏳ You can request up to {REQUESTS_PER_DAY} words a day — try "
+                     + ", ".join(f"<i>{w.capitalize()}</i>" for w in over) + " tomorrow.")
     await update.effective_message.reply_text("\n".join(lines), parse_mode=HTML)
     if submitted and config.OWNER_ID:
-        for w in submitted:
-            await safe_send(context.bot, config.OWNER_ID,
-                            f"📖 <b>Word request</b>: <code>{w}</code>\nfrom {logs.who(user.id)}",
-                            reply_markup=Markup([[Btn("✅ Add", callback_data=f"rw:a:{w}"),
-                                                  Btn("❌ Reject", callback_data=f"rw:r:{w}")]]))
+        # one message for the whole request, one Add/Reject row per word
+        await safe_send(context.bot, config.OWNER_ID,
+                        "📖 <b>Word request</b>: " + ", ".join(f"<code>{w}</code>" for w in submitted)
+                        + f"\nfrom {logs.who_user(user)}",
+                        reply_markup=Markup([[Btn(f"✅ {w}", callback_data=f"rw:a:{w}"),
+                                              Btn(f"❌ {w}", callback_data=f"rw:r:{w}")] for w in submitted]))
 
 
 def _accept(word: str):
     db.decide_word(word, True)
     wordlists.add_word(word)
+
+
+def _reject(word: str, reason: str | None = None):
+    db.decide_word(word, False, reason)
+    wordlists.remove_word(word)
 
 
 async def addword_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -221,7 +247,7 @@ async def rejword_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args or not context.args[0].isalpha():
         return await update.effective_message.reply_text("Usage: /rejword word reason")
     w, reason = context.args[0].lower(), " ".join(context.args[1:]) or None
-    db.decide_word(w, False, reason)
+    _reject(w, reason)
     await update.effective_message.reply_text(f"❌ <i>{w.capitalize()}</i> rejected.", parse_mode=HTML)
 
 
@@ -233,11 +259,15 @@ async def word_decision_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if action == "a":
         _accept(w)
     else:
-        db.decide_word(w, False)
-    await q.answer("Added" if action == "a" else "Rejected")
+        _reject(w)
+    await q.answer(f"{'Added' if action == 'a' else 'Rejected'}: {w}")
+    # mark that word's row as decided, keep the other words' buttons
+    rows = [list(r) for r in (q.message.reply_markup.inline_keyboard if q.message and q.message.reply_markup else [])]
+    rows = [[Btn(f"{'✅ added' if action == 'a' else '❌ rejected'}: {w}", callback_data="noop")]
+            if any(b.callback_data in (f"rw:a:{w}", f"rw:r:{w}") for b in r) else r for r in rows]
     try:
-        await q.edit_message_text(f"{'✅ Added' if action == 'a' else '❌ Rejected'}: <code>{w}</code>", parse_mode=HTML)
-    except Exception:
+        await q.edit_message_reply_markup(Markup(rows) if rows else None)
+    except TelegramError:
         pass
 
 
@@ -248,11 +278,16 @@ async def feedback_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not text:
         return await update.effective_message.reply_text("💬 Usage: /feedback your message — it goes straight "
                                                          "to the Avalon team.")
+    last = context.user_data.get("feedback_at", 0)
+    if db.now() - last < FEEDBACK_EVERY:
+        return await update.effective_message.reply_text("🤍 Got your last one — please wait a minute before "
+                                                         "sending more feedback.")
+    context.user_data["feedback_at"] = db.now()
     if config.OWNER_ID:
         chat = update.effective_chat
         where = "DM" if chat.type == ChatType.PRIVATE else html.escape(chat.title or str(chat.id))
         await safe_send(context.bot, config.OWNER_ID,
-                        f"💬 <b>Feedback</b> · {where}\nfrom {logs.who(update.effective_user.id)}\n\n"
+                        f"💬 <b>Feedback</b> · {where}\nfrom {logs.who_user(update.effective_user)}\n\n"
                         f"<blockquote>{html.escape(text[:3000])}</blockquote>")
     await update.effective_message.reply_text("🤍 Thank you — your feedback reached the Avalon team.")
 
@@ -300,8 +335,11 @@ async def score_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat, msg = update.effective_chat, update.effective_message
     in_group = chat.type != ChatType.PRIVATE
     scope, period, _, target = _parse(context.args, in_group, "all")
-    if msg.reply_to_message and msg.reply_to_message.from_user:
-        u = msg.reply_to_message.from_user
+    replied = msg.reply_to_message
+    if replied and msg.is_topic_message and replied.message_id == msg.message_thread_id:
+        replied = None                       # that's just the topic header, not a real reply
+    if replied and replied.from_user and not replied.from_user.is_bot:
+        u = replied.from_user
         uid, name = u.id, u.first_name
     elif target:
         uid, name = target, "that player"

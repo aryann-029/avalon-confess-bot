@@ -10,7 +10,8 @@ group, which never shows any of this.
   mod          moderation actions and reports
   system       errors, log-delivery problems, the log-group privacy check
 
-Only meaningful activity is logged — never /start, /help, menus, browsing or button clicks.
+Only meaningful activity is logged — never /help, menus, browsing or button clicks. The one
+exception is a single "New user" line in system logs the first time someone opens the bot.
 
 Reliability: every log goes into the log_queue table first. If Telegram fails, it's retried
 with back-off (honouring flood-wait) until delivered; after 50 attempts it's kept as 'dead'
@@ -45,6 +46,12 @@ def who(user_id: int | None) -> str:
     name = esc((u["name"] if u else None) or "(name not seen yet)")
     username = f" @{esc(u['username'])}" if u and u["username"] else ""
     return f'<a href="tg://user?id={user_id}">{name}</a>{username} · <code>{user_id}</code>'
+
+
+def who_user(user) -> str:
+    """Like who(), but from a live Telegram user (works for people who only use Avalon in groups)."""
+    username = f" @{esc(user.username)}" if user.username else ""
+    return f'<a href="tg://user?id={user.id}">{esc(user.full_name)}</a>{username} · <code>{user.id}</code>'
 
 
 def ref(user_id: int | None) -> str:
@@ -89,7 +96,8 @@ async def _deliver(bot, row) -> bool:
         else:
             await bot.send_message(chat, row["text"], parse_mode=HTML, link_preview_options=NO_PREVIEW)
     except RetryAfter as e:
-        wait = int(getattr(e.retry_after, "total_seconds", lambda: e.retry_after)()) + 1
+        r = e.retry_after                       # seconds, or a timedelta in newer versions
+        wait = int(r.total_seconds() if hasattr(r, "total_seconds") else r) + 1
         db.log_failed(row["id"], wait, "flood wait", MAX_ATTEMPTS)
         return False
     except TelegramError as e:

@@ -27,7 +27,9 @@ def setup(db_path, old_schema_sql=None, **env):
     class RetryAfter(TelegramError):
         def __init__(self, retry_after): super().__init__("flood"); self.retry_after = retry_after
     class NetworkError(TelegramError): pass
+    class Forbidden(TelegramError): pass
     err.TelegramError, err.BadRequest, err.RetryAfter, err.NetworkError = TelegramError, BadRequest, RetryAfter, NetworkError
+    err.Forbidden = Forbidden
     ext = types.ModuleType("telegram.ext")
     class Stop(Exception): pass
     ext.ApplicationHandlerStop = Stop

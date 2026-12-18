@@ -26,6 +26,10 @@ async def show_page(update: Update, offset: int | None, mood: str | None = None)
                              kb.empty_feed())
     offset = random.randrange(total) if offset is None else max(0, min(offset, total - 1))
     c = db.approved_at(offset, mood)
+    if c is None:                               # removed a moment ago: show the newest instead
+        c, offset = db.approved_at(0, mood), 0
+        if c is None:
+            return await respond(update, "🌙 <b>It's quiet here</b>", kb.empty_feed())
     await respond(update,
                   f"{fmt_confession(c['public_no'], c['text'], c['mood'])}\n"
                   f"<i>🕒 {ago(c['created_at'])}</i>",

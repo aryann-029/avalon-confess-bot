@@ -6,8 +6,6 @@ from telegram.ext import Application
 
 import config
 import db
-import asyncio
-
 import logs
 from handlers import admin, anon, browse, confess, core, gamehub, games, owner, wordchain, wordseek
 
@@ -71,9 +69,9 @@ async def post_init(app: Application):
         log.warning("ADMIN_IDS is empty — nobody can approve confessions!")
     log.info("Owner configured: %s · moderators: %d", "yes" if config.OWNER_ID else "NO",
              len(config.ADMIN_IDS - {config.OWNER_ID}))
-    app.bot_data["log_retry"] = asyncio.get_running_loop().create_task(logs.retry_loop(app.bot))
-    app.bot_data["backup"] = asyncio.get_running_loop().create_task(owner.backup_loop(app.bot))
-    app.bot_data["drops"] = asyncio.get_running_loop().create_task(games.drop_loop(app.bot))
+    app.bot_data["log_retry"] = games.spawn(logs.retry_loop(app.bot))
+    app.bot_data["backup"] = games.spawn(owner.backup_loop(app.bot))
+    app.bot_data["drops"] = games.spawn(games.drop_loop(app.bot))
     try:
         await games.notify_interrupted(app.bot)
     except Exception:
@@ -85,10 +83,9 @@ async def post_init(app: Application):
 
 
 async def post_shutdown(app: Application):
-    for key in ("log_retry", "backup", "drops"):
-        task = app.bot_data.get(key)
-        if task:
-            task.cancel()
+    """Stop every background loop and game timer, and wait for them, so a restart leaves nothing
+    half-finished ("Task was destroyed but it is pending" in the logs)."""
+    await games.stop_all_tasks()
 
 
 def main():

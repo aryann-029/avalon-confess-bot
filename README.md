@@ -165,6 +165,14 @@ python tests/test_bot.py
 Runs the real handlers against a fake Telegram (no token or network needed): owner logging,
 access control, log reliability, media consent, /link, and regression of the main flows.
 
+```bash
+pip install -r requirements.txt
+python tests/real_ptb.py
+```
+End-to-end checks with the real python-telegram-bot library and a fake Telegram server:
+edited messages, old buttons, Word Chain turns and timeouts, forum topics, Telegram errors
+during drops, long captions, owner tools, word-request limits and a clean shutdown.
+
 ## Run locally
 
 ```bash

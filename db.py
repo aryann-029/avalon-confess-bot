@@ -286,6 +286,12 @@ def add_user(user_id: int, username: str | None = None, name: str | None = None)
         return is_new
 
 
+def refresh_user(user_id: int, username: str | None, name: str | None) -> None:
+    """Update the name of someone already known; never adds a new person (used in groups)."""
+    _run("UPDATE users SET username = ?, name = ?, last_seen = ? WHERE user_id = ?",
+         (username, name, now(), user_id))
+
+
 def mark_started(user_id: int) -> bool:
     """True the first time this person uses the bot in private chat (not just a group game)."""
     return _run("UPDATE users SET started_at = ? WHERE user_id = ? AND started_at IS NULL",
@@ -772,6 +778,10 @@ def word_request_status(word: str):
     return _one("SELECT * FROM word_requests WHERE word = ?", (word,))
 
 
+def word_requests_since(user_id: int, since: int) -> int:
+    return _one("SELECT COUNT(*) FROM word_requests WHERE user_id = ? AND created_at >= ?", (user_id, since))[0]
+
+
 def add_word_request(word: str, user_id: int) -> None:
     _run("INSERT OR IGNORE INTO word_requests(word, user_id, created_at) VALUES (?, ?, ?)", (word, user_id, now()))
 
@@ -902,8 +912,9 @@ def owner_stats() -> dict:
     day, week = now() - 86400, now() - 7 * 86400
     one = lambda sql, p=(): _one(sql, p)[0]
     return {
-        "users": one("SELECT COUNT(*) FROM users"),
-        "new_24h": one("SELECT COUNT(*) FROM users WHERE joined_at >= ?", (day,)),
+        "users": one("SELECT COUNT(*) FROM users WHERE started_at IS NOT NULL"),
+        "group_only": one("SELECT COUNT(*) FROM users WHERE started_at IS NULL"),
+        "new_24h": one("SELECT COUNT(*) FROM users WHERE started_at >= ?", (day,)),
         "active_24h": one("SELECT COUNT(*) FROM users WHERE last_seen >= ?", (day,)),
         "active_7d": one("SELECT COUNT(*) FROM users WHERE last_seen >= ?", (week,)),
         "banned": one("SELECT COUNT(*) FROM users WHERE banned = 1"),
@@ -928,7 +939,7 @@ def owner_stats() -> dict:
 
 def stats() -> dict:
     s = {
-        "users": _one("SELECT COUNT(*) FROM users")[0],
+        "users": _one("SELECT COUNT(*) FROM users WHERE started_at IS NOT NULL")[0],
         "banned": _one("SELECT COUNT(*) FROM users WHERE banned = 1")[0],
         "links": _one("SELECT COUNT(*) FROM links WHERE active = 1")[0],
         "messages": _one("SELECT COUNT(*) FROM messages")[0],

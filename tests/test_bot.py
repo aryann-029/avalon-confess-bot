@@ -365,14 +365,14 @@ async def run():
     await gcmd_text(A, GRP, WS.new_cmd, "/new")
     W.group_admins[GRP] = {40}
     await gcmd_text(40, GRP, WS.end_cmd, "/end")
-    check("group admin ends it at once and the word is revealed", "Game ended" in gsent()[-1] and "game" not in W.chat_datas[GRP])
+    check("group admin ends it at once and the word is revealed", "Game ended" in W.last()[2] and "game" not in W.chat_datas[GRP])
     # 30-guess limit
     await gcmd_text(A, GRP, WS.new_cmd, "/new5")
     g = W.chat_datas[GRP]["game"]; g["answer"] = "zzzzz"
     pool = [w for w in wordbank.tiers()["easy"] if len(w) == 5][:30]
     for w in pool:
         await W.gtext(B, GRP, w)
-    check("after 30 guesses the game ends and reveals the word", "Game over" in gsent()[-1] and "game" not in W.chat_datas[GRP])
+    check("after 30 guesses the game ends and reveals the word", "Game over" in W.last()[2] and "game" not in W.chat_datas[GRP])
     # two groups at once
     await gcmd_text(A, GRP, WS.new_cmd, "/new4")
     await gcmd_text(A, GRP2, WS.new_cmd, "/new5")
@@ -550,10 +550,10 @@ async def run():
     check("wrong answers are ignored quietly", len(gsent()) == n)
     before = db.stardust(B)["total"]
     await asyncio.gather(W.gtext(B, GRP, word.upper()), W.gtext(30, GRP, word))
-    solved = gsent()[-1]
+    solved = W.last()[2]
     check("first answer wins: solved-by, Stardust and time", "solved it!" in solved and "Time:" in solved)
     check("fast answer earns the top speed reward (+5), once", db.stardust(B)["total"] == before + 5
-          and sum("solved it!" in x for x in gsent()[-3:]) == 1)
+          and sum("solved it!" in str(x[2]) for x in W.screens[-3:]) == 1)
     check("speed bands: slower = less", [G.speed_reward(s) for s in (10, 90, 200, 500)] == [5, 4, 3, 2])
     await G.drop_star(W.bot, GRP)
     w2 = G.DROPS[GRP]["answer"]

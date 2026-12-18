@@ -174,9 +174,12 @@ async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif action in ("rm", "rmban"):
         if c["status"] == "approved":
+            if not db.set_status(c["id"], "removed", only_from=("approved",)):
+                return await query.answer("Already handled.", show_alert=True)
             await remove_from_channel(context.bot, c)
-            db.set_status(c["id"], "removed")
-        note = "🗑 Removed"
+        elif action == "rm":
+            return await query.answer(f"Already {c['status']}.", show_alert=True)
+        note = "🗑 Removed" if c["status"] == "approved" else f"Already {c['status']} ·"
         if action == "rmban":
             db.set_ban(c["user_id"], True)
             note += " and author banned"

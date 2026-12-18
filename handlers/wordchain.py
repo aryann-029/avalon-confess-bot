@@ -26,7 +26,11 @@ import config
 import db
 import wordbank
 import wordlists
-from handlers.games import CUR, CURN, _say, mention
+import logging
+
+from handlers.games import CUR, _say, game_over, mention, reply, set_thread, spawn
+
+log = logging.getLogger(__name__)
 from utils import HTML
 
 GAME = "wordchain"
@@ -126,6 +130,8 @@ class Chain:
         self.turns_left_in_round = 0
         self.answered = asyncio.Event()
         self.accepting = False
+        self.accepted_note = ""   # "✅ word is accepted" message, sent by the game loop in order
+        self.round_words = 0      # words accepted in the current elimination round
         self.started_at = time.time()
 
     # ---- helpers
@@ -162,11 +168,12 @@ async def open_lobby(update, context, mode: str):
     g = {"kind": "chain", "obj": game, "starter": user.id}
     context.chat_data["game"] = g
     db.game_started(chat.id, f"Word Chain ({MODES[mode]})")
+    set_thread(chat.id, update.effective_message)
     await _say(context.bot, chat.id,
                f"🔗 <b>{MODES[mode]}</b> Word Chain is starting.\n"
                f"{game.min_players}-{game.max_players} players needed · {game.time_left}s to /join.")
     await _join(update, context, game)
-    g["task"] = asyncio.get_running_loop().create_task(_main(context, g))
+    g["task"] = spawn(_main(context, g))
 
 
 async def _join(update, context, game: Chain, user=None):
@@ -280,23 +287,27 @@ async def _main(context, g):
         await _init(bot, game)
         while True:
             uid, name = game.current()
-            await _turn_message(bot, game)
             game.answered.clear()
-            game.accepting = True
+            game.accepting = True          # open before the prompt, so a very fast answer isn't lost
+            await _turn_message(bot, game)
             try:
                 await asyncio.wait_for(game.answered.wait(), timeout=game.turn_time * TICK)
-                answered = True
             except asyncio.TimeoutError:
-                answered = False
+                pass
             game.accepting = False
+            # on_text sets this synchronously when it accepts a word, so it's the source of truth even
+            # if the timeout fired in the same instant
+            answered = game.answered.is_set()
+            if answered and game.accepted_note:
+                await _say(bot, game.chat_id, game.accepted_note)
+                game.accepted_note = ""
             if game.elim:
                 if not answered:
                     await _say(bot, game.chat_id, f"⌛ {mention(uid, name)} ran out of time!")
                 game.alive.append(game.alive.pop(0))
                 game.turns_left_in_round -= 1
                 if game.turns_left_in_round <= 0:
-                    await _round_end(bot, game)
-                    if len(game.alive) <= 1:
+                    if not await _round_end(bot, game) or len(game.alive) <= 1:
                         break
                     await _round_start(bot, game)
                 continue
@@ -315,6 +326,11 @@ async def _main(context, g):
         await _end(context, g)
     except asyncio.CancelledError:
         raise
+    except Exception:                       # never leave the group stuck with a dead game
+        log.exception("Word Chain crashed in %s", game.chat_id)
+        await _say(bot, game.chat_id, "🌫 Something went wrong, so this Word Chain game ended. "
+                                      "Start a new one anytime — /startclassic")
+        _finish(context, g)
 
 
 async def _init(bot, game: Chain):
@@ -392,8 +408,8 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, g: dict, t
     elif rules == "rl" and game.required not in word:
         problem = f"does not include <i>{game.required.upper()}</i>"
     if problem:
-        return await update.message.reply_text(f"<i>{word.capitalize()}</i> {problem}.", parse_mode=HTML)
-    if not game.accepting:          # someone else's message got here first
+        return await reply(update, f"<i>{word.capitalize()}</i> {problem}.")
+    if not game.accepting:          # the turn ended while we were replying
         return
     game.accepting = False          # claimed — no double processing
     game.used.add(word)
@@ -421,7 +437,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, g: dict, t
         if game.min_len < MAX_LEN:
             game.min_len += LEN_STEP
             note += f"\nMinimum letters per word increased to <b>{game.min_len}</b>."
-    await _say(context.bot, game.chat_id, f"✅ <i>{word.capitalize()}</i> is accepted. +{REWARD_WORD} {CUR}{note}")
+    game.round_words += 1
+    # everything above is synchronous: the game loop sends this note before the next turn
+    game.accepted_note = f"✅ <i>{word.capitalize()}</i> is accepted. +{REWARD_WORD} {CUR}{note}"
     game.answered.set()
 
 
@@ -429,6 +447,7 @@ async def _round_start(bot, game: Chain, first: bool = False):
     if not first:
         game.round += 1
     game.turns_left_in_round = len(game.alive)
+    game.round_words = 0
     text = f"🔁 <b>Round {game.round}</b> is starting…"
     if game.mode == "melim" and not first:
         game.sub = random.choice([m for m in MIXED_MODES if m != game.sub])
@@ -449,14 +468,22 @@ async def _round_start(bot, game: Chain, first: bool = False):
     await _say(bot, game.chat_id, text + "\n\nLeaderboard:\n" + _leaderboard(game))
 
 
-async def _round_end(bot, game: Chain):
+async def _round_end(bot, game: Chain) -> bool:
+    """Eliminate the lowest score(s). Returns False if the game should stop (nobody is playing)."""
     low = min(game.scores.get(u, 0) for u, _ in game.alive)
     out = [p for p in game.alive if game.scores.get(p[0], 0) == low]
+    head = f"🏁 Round {game.round} completed.\n\nLeaderboard:\n{_leaderboard(game)}\n\n"
+    if len(out) == len(game.alive):
+        if game.round_words == 0:          # nobody answered a single word: stop instead of looping forever
+            await _say(bot, game.chat_id, head + "No one played a word this round, so the game ends here.")
+            return False
+        await _say(bot, game.chat_id, head + f"Everyone is tied on {low}, so no one is eliminated.")
+        return True
     names = ", ".join(mention(u, n) for u, n in out)
-    await _say(bot, game.chat_id, f"🏁 Round {game.round} completed.\n\nLeaderboard:\n{_leaderboard(game)}\n\n"
-                                  f"{names} {'is' if len(out) == 1 else 'are'} eliminated for having the "
-                                  f"lowest score of {low}.")
+    await _say(bot, game.chat_id, head + f"{names} {'is' if len(out) == 1 else 'are'} eliminated for having the "
+                                         f"lowest score of {low}.")
     game.alive = [p for p in game.alive if p not in out]
+    return True
 
 
 async def _end(context, g):
@@ -484,9 +511,10 @@ async def _end(context, g):
 
 
 def _finish(context, g, announce=True):
+    g["obj"].state = "over"
     if context.chat_data.get("game") is g:
         context.chat_data.pop("game", None)
-    db.game_ended(g["obj"].chat_id)
+        game_over(g["obj"].chat_id)
 
 
 def register(app):

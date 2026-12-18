@@ -88,8 +88,8 @@ async def respond(update, text: str, markup=None, **kwargs):
     kwargs.setdefault("parse_mode", HTML)
     kwargs.setdefault("link_preview_options", NO_PREVIEW)
     query = update.callback_query
-    if query and query.message:
-        if query.message.photo:          # the banner card: change its caption in place
+    if query and query.message and getattr(query.message, "is_accessible", True):
+        if getattr(query.message, "photo", None):   # the banner card: change its caption in place
             if len(text) <= 1024:
                 try:
                     return await query.edit_message_caption(caption=text, reply_markup=markup,
@@ -112,7 +112,9 @@ async def respond(update, text: str, markup=None, **kwargs):
                 return None
         except TelegramError:
             pass
-    return await update.effective_message.reply_text(text, reply_markup=markup, **kwargs)
+    if update.effective_message and getattr(update.effective_message, "is_accessible", True):
+        return await update.effective_message.reply_text(text, reply_markup=markup, **kwargs)
+    return await safe_send(query.get_bot(), update.effective_chat.id, text, reply_markup=markup, **kwargs)
 
 
 async def remove_from_channel(bot, confession) -> None:
@@ -133,9 +135,16 @@ async def remove_from_channel(bot, confession) -> None:
 
 
 async def mark_done(query, note: str) -> None:
-    """Append a note to a moderator message and remove its buttons."""
+    """Append a note to a moderator message and remove its buttons (text or photo/video message)."""
+    msg = query.message
     try:
-        await query.edit_message_text(f"{query.message.text_html}\n\n<i>{note}</i>",
-                                      parse_mode=HTML, link_preview_options=NO_PREVIEW)
+        if msg is None or not getattr(msg, "is_accessible", True):
+            await query.edit_message_reply_markup(None)
+        elif msg.photo or msg.video:            # captions are short: note it as a reply instead
+            await query.edit_message_reply_markup(None)
+            await msg.reply_text(f"<i>{note}</i>", parse_mode=HTML)
+        else:
+            await query.edit_message_text(f"{msg.text_html}\n\n<i>{note}</i>",
+                                          parse_mode=HTML, link_preview_options=NO_PREVIEW)
     except TelegramError as e:
         log.warning("Could not edit admin message: %s", e)

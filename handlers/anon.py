@@ -27,6 +27,7 @@ from utils import HTML, esc, quote, respond, safe_send, shorten
 UNSEND_WINDOW = 48 * 3600        # Telegram only lets bots delete messages for 48 hours
 MEDIA_REQUEST_TTL = 24 * 3600    # unanswered media requests expire after a day
 MEDIA_LABEL = {"photo": "📸 photo", "video": "🎬 video"}
+CAPTION_MAX = 800                # Telegram allows 1024 visible characters; leave room for the header
 
 
 def _link(context, code: str) -> str:
@@ -243,8 +244,9 @@ async def got_media(update: Update, context: ContextTypes.DEFAULT_TYPE, state):
     else:
         return await msg.reply_text("✍️ You can send text, photos and videos.")
     caption = (msg.caption or "").strip()
-    if len(caption) > config.MAX_LEN:
-        return await msg.reply_text(f"Caption too long ({len(caption)}/{config.MAX_LEN}).",
+    if len(caption) > CAPTION_MAX:
+        return await msg.reply_text(f"Caption too long ({len(caption)}/{CAPTION_MAX}). Send it again "
+                                    "with a shorter caption, or send the text as its own message.",
                                     reply_markup=kb.cancel())
 
     target = _target(update, context, state)
@@ -314,7 +316,7 @@ async def _deliver_media(context, p, log_media: bool = False) -> int | None:
     confession = db.get_confession(p["confession_id"]) if p["confession_id"] else None
     mid = db.add_message(p["sender_id"], p["recipient_id"], p["caption"] or "", p["reply_to"],
                          p["confession_id"], p["kind"], p["file_id"])
-    caption = _header(reply_to, confession, p["kind"]) + (quote(p["caption"]) if p["caption"] else "")
+    caption = _header(reply_to, confession, p["kind"]) + (quote(p["caption"], CAPTION_MAX) if p["caption"] else "")
     send = context.bot.send_photo if p["kind"] == "photo" else context.bot.send_video
     try:
         sent = await send(p["recipient_id"], p["file_id"], caption=caption, parse_mode=HTML,

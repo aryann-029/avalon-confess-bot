@@ -1,8 +1,9 @@
 """Avalon's own word bank (hand-written, no third-party list) for Scramble and WordSeek answers.
 
-Everyday English words in three tiers. Anything not in the spell-check dictionary is dropped at
-load time, so a typo here can never become an answer. Proper nouns are never included.
+Everyday English words in three tiers (4–10 letters). Every word here is also accepted as a valid
+guess (wordlists.dictionary() includes the bank). Proper nouns are never included.
 """
+import functools
 
 EASY = """
 able acid aged also area army away baby back ball band bank base bath bear beat been bell belt
@@ -199,6 +200,7 @@ wireless wishbone wonderful workshop yourself
 """
 
 
+@functools.lru_cache(maxsize=1)
 def tiers() -> dict[str, list[str]]:
     out = {}
     for name, block in (("easy", EASY), ("medium", MEDIUM), ("hard", HARD)):

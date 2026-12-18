@@ -22,7 +22,7 @@ from telegram.ext import CommandHandler, ContextTypes
 import config
 import db
 import logs
-from utils import HTML, esc, quote, shorten
+from utils import HTML, esc, shorten
 
 
 def _allowed(update: Update) -> bool:
@@ -51,9 +51,13 @@ def _pair_from(arg: str):
 async def whois_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not _allowed(update):
         return
-    arg = (context.args or [""])[0].lower()
+    raw = (context.args or [""])[0]
+    arg = raw.lower()
     lines = []
-    if arg.startswith("c") and arg[1:].isdigit() and db.get_confession(int(arg[1:])):
+    if raw.startswith("C") and arg[1:].isdigit() and _pair_from(arg):   # C12 = conversation
+        a, b = _pair_from(arg)
+        lines = [f"💬 Conversation C{arg[1:]}", f"👥 {logs.who(a)}", f"👥 {logs.who(b)}"]
+    elif raw.startswith("c") and arg[1:].isdigit() and db.get_confession(int(arg[1:])):
         c = db.get_confession(int(arg[1:]))
         lines = [f"📝 Confession ID {c['id']}" + (f" (#{c['public_no']})" if c["public_no"] else ""),
                  f"✍️ {logs.who(c['user_id'])}"]
@@ -65,9 +69,6 @@ async def whois_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         p = db.get_pending(int(arg[1:]))
         lines = [f"📨 r{p['id']} · {p['kind']} · {p['status']}",
                  f"👤 from {logs.who(p['sender_id'])}", f"🎯 to {logs.who(p['recipient_id'])}"]
-    elif arg.startswith("c") and arg[1:].isdigit() and _pair_from(arg):
-        a, b = _pair_from(arg)
-        lines = [f"💬 Conversation {arg.upper()}", f"👥 {logs.who(a)}", f"👥 {logs.who(b)}"]
     elif arg.isdigit() and db.get_user(int(arg)):
         uid = int(arg)
         lines = [f"👤 {logs.who(uid)}", "🚫 banned" if db.is_banned(uid) else "✅ active"]
@@ -90,15 +91,19 @@ async def convo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     rows = db.conversation_messages(a, b, limit)
     head = (f"💬 <b>Conversation {logs.conv(a, b)}</b> — last {len(rows)}\n"
             f"🅰️ {logs.who(a)}\n🅱️ {logs.who(b)}\n")
-    lines = []
-    for m in rows:
+    lines, size = [], len(head) + 120
+    for m in reversed(rows):                    # newest first while filling, so the latest always fit
         side = "🅰️" if m["sender_id"] == a else "🅱️"
         flags = "".join([" 📸" if m["media_kind"] == "photo" else " 🎬" if m["media_kind"] == "video" else "",
                          " ↩️unsent" if m["unsent"] else "", " 🚩" if m["reported"] else ""])
-        lines.append(f"{side} <b>m{m['id']}</b>{flags}: {esc(shorten(m['text'] or '', 200))}")
+        line = f"{side} <b>m{m['id']}</b>{flags}: {esc(shorten(m['text'] or '', 200))}"
+        if size + len(line) > 3900:             # stay under Telegram's 4096 limit without cutting tags
+            lines.append("<i>… older messages hidden — use a smaller count</i>")
+            break
+        lines.append(line)
+        size += len(line) + 1
+    lines.reverse()
     text = head + "\n" + ("\n".join(lines) if lines else "<i>No messages.</i>")
-    if len(text) > 4000:
-        text = text[:3990] + "…"
     await _reply(update, text + "\n\n<i>Photos/videos themselves are in your Inbox Logs.</i>")
 
 
@@ -153,7 +158,8 @@ async def botstats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     version = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")[:7] or "local"
     await _reply(update,
         "📊 <b>Avalon · owner stats</b>\n\n"
-        f"👥 <b>Users</b>  {s['users']}\n"
+        f"👥 <b>Users</b>  {s['users']} opened the bot"
+        + (f" · {s['group_only']} seen only in groups" if s["group_only"] else "") + "\n"
         f"   new today {s['new_24h']} · active today {s['active_24h']} · this week {s['active_7d']}\n"
         f"   banned {s['banned']}\n\n"
         f"🕊 <b>Confessions</b>  {sum(c.values())} (today {s['conf_24h']})\n"

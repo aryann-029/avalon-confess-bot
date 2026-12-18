@@ -5,7 +5,8 @@ PRIVACY TEXT MUST MATCH THE CODE. What the code actually does:
 - moderators never see identities or private chats (mod group shows text + c42/m17 only;
   reported private messages reach moderators only if the owner sets MODS_SEE_REPORTED_MESSAGES)
 - the OWNER's private log groups contain identities, full messages and photos/videos
-- Telegram ID, username and display name are stored
+- Telegram ID, username and display name are stored (for people who open the bot; in groups only
+  game scores with first names, and per-hour message COUNTS — never group message text)
 PRIVACY_DETAILS says this plainly. If you change what is stored or shown, update it.
 Never claim "nobody can read your messages", "messages are never stored" or similar.
 """
@@ -21,7 +22,9 @@ PRIVACY_DETAILS = (
     "📄 <b>What Avalon keeps</b>\n"
     "• Your Telegram account (ID, username, name), so messages, replies, blocks and bans work\n"
     "• Your confessions, messages, photos and videos, so they can be delivered, replied to "
-    "and unsent\n\n"
+    "and unsent\n"
+    "• In groups: your game scores and first name for the leaderboards. Avalon reads group "
+    "messages to check answers, but only keeps how many messages a group sends per hour\n\n"
     "👤 <b>Who can see what</b>\n"
     "• Other users: never who you are\n"
     "• Moderators: never who you are, and not your private messages\n"
@@ -65,7 +68,7 @@ HELP = (
     "or unsend anytime. Photos and videos only arrive if you say yes, and /link shares "
     "your profile only if you choose.\n\n"
     "🎲 <b>Group games</b>\n"
-    "Add Avalon to a group and type /games — Moonword, Starlight Scramble and Letter Chain.\n\n"
+    "Add Avalon to a group and type /games — WordSeek, Word Chain and Scramble.\n\n"
     "<i>/confess · /latest · /mylink · /link · /games · /privacy</i>"
 )
 

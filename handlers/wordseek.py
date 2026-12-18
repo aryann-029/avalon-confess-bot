@@ -24,7 +24,7 @@ import db
 import wordbank
 import wordlists
 from handlers import router
-from handlers.games import CUR, CURN, _card, _say, mention
+from handlers.games import CUR, CURN, _card, _say, game_over, reply, set_thread
 from utils import HTML
 
 GAME = "wordseek"
@@ -104,6 +104,7 @@ async def start_seek(update: Update, context: ContextTypes.DEFAULT_TYPE, length:
     context.chat_data["game"] = {"kind": "seek", "answer": answer, "length": length, "guesses": [],
                                  "players": set(), "starter": update.effective_user.id, "votes": set()}
     db.game_started(chat.id, "WordSeek")
+    set_thread(chat.id, update.effective_message)
     await _card(context.bot, chat.id, "moon",
                 f"🌙 <b>WordSeek</b> · {length} letters\n\n"
                 f"Guess the hidden word — just type any {length}-letter word.\n"
@@ -118,10 +119,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, g: dict, t
     if len(word) != g["length"] or not word.isalpha():
         return
     if not wordlists.is_word(word):
-        return await update.message.reply_text(f"<b>{html.escape(word)}</b> is not a valid "
-                                               f"{g['length']}-letter word.", parse_mode=HTML)
+        return await reply(update, f"<b>{html.escape(word)}</b> is not a valid {g['length']}-letter word.")
     if word in g["guesses"]:
-        return await update.message.reply_text("Someone has already guessed that word — try another one!")
+        return await reply(update, "Someone has already guessed that word — try another one!")
     user, chat_id = update.effective_user, update.effective_chat.id
     g["players"].add(user.id)
 
@@ -130,25 +130,23 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, g: dict, t
         if context.chat_data.get("game") is not g:
             return
         context.chat_data.pop("game", None)
-        db.game_ended(chat_id)
+        game_over(chat_id)
         pts = max(1, MAX_GUESSES - len(g["guesses"]))
         db.add_game_points(chat_id, user.id, user.first_name, pts, win=True, game=GAME)
         for uid in g["players"]:
             db.record_game(uid, GAME, won=(uid == user.id))
-        return await update.message.reply_text(
-            f"<blockquote>🎉 <b>Congrats!</b> You found it.\nCorrect word: <b>{word.upper()}</b>\n"
-            f"<b>+{pts}</b> {CUR} {CURN}</blockquote>\nPlay again with /new{g['length']}",
-            parse_mode=HTML)
+        return await reply(update, f"<blockquote>🎉 <b>Congrats!</b> You found it.\nCorrect word: "
+                                   f"<b>{word.upper()}</b>\n<b>+{pts}</b> {CUR} {CURN}</blockquote>\n"
+                                   f"Play again with /new{g['length']}")
 
     g["guesses"].append(word)
     if len(g["guesses"]) >= MAX_GUESSES:
         context.chat_data.pop("game", None)
-        db.game_ended(chat_id)
+        game_over(chat_id)
         for uid in g["players"]:
             db.record_game(uid, GAME, won=False)
-        return await _say(context.bot, chat_id,
-                          f"🌫 <b>Game over!</b> The word was <b>{g['answer'].upper()}</b>.\n"
-                          f"Start again with /new{g['length']}")
+        return await reply(update, f"🌫 <b>Game over!</b> The word was <b>{g['answer'].upper()}</b>.\n"
+                                   f"Start again with /new{g['length']}")
     rows = "\n".join(_row(w, g["answer"]) for w in g["guesses"][-SHOW_ROWS:])
     hidden = len(g["guesses"]) - SHOW_ROWS
     await _say(context.bot, chat_id,
@@ -176,9 +174,9 @@ async def end_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if len(g["votes"]) < need:
             return await update.effective_message.reply_text(f"🗳 {len(g['votes'])}/{need} votes to end this game.")
     context.chat_data.pop("game", None)
-    db.game_ended(chat.id)
-    await _say(context.bot, chat.id, f"🌫 Game ended. The word was <b>{g['answer'].upper()}</b>.\n"
-                                     f"Start again with /new{g['length']}")
+    game_over(chat.id)
+    await reply(update, f"🌫 Game ended. The word was <b>{g['answer'].upper()}</b>.\n"
+                        f"Start again with /new{g['length']}")
 
 
 async def wordseek_help(update: Update, context: ContextTypes.DEFAULT_TYPE):

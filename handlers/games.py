@@ -27,7 +27,7 @@ from telegram import InlineKeyboardButton as Btn
 from telegram import InlineKeyboardMarkup as Markup
 from telegram import Update
 from telegram.constants import ChatType
-from telegram.error import TelegramError
+from telegram.error import Forbidden, TelegramError
 from telegram.ext import (CallbackQueryHandler, ChatMemberHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
@@ -54,6 +54,37 @@ TIER_WEIGHTS = {"easy": 65, "medium": 30, "hard": 5}
 # hourly drops: first-letter hint, then first + last letter (seconds after posting)
 DROP_HINTS = (120, 300)
 DROPS: dict[int, dict] = {}       # chat_id -> active scramble drop
+TASKS: set[asyncio.Task] = set()  # every game timer/loop, so shutdown can stop them cleanly
+THREADS: dict[int, int] = {}      # chat_id -> forum topic the current game is played in
+
+
+def spawn(coro) -> asyncio.Task:
+    """Start a background task that's tracked for a clean shutdown."""
+    task = asyncio.get_running_loop().create_task(coro)
+    TASKS.add(task)
+    task.add_done_callback(TASKS.discard)
+    return task
+
+
+async def stop_all_tasks() -> None:
+    """Cancel and wait for every game timer (called on shutdown, so nothing is left pending)."""
+    tasks = [t for t in TASKS if not t.done() and t is not asyncio.current_task()]
+    for t in tasks:
+        t.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def set_thread(chat_id: int, message) -> None:
+    """Remember the forum topic a game was started in, so its messages go there too."""
+    tid = getattr(message, "message_thread_id", None) if getattr(message, "is_topic_message", False) else None
+    if tid:
+        THREADS[chat_id] = tid
+    else:
+        THREADS.pop(chat_id, None)
+
+
+_SAME = object()                  # "use the game's topic" (default for _say/_card)
 
 GROUPS = filters.ChatType.GROUPS
 CUR = config.CURRENCY_EMOJI          # ✨
@@ -64,18 +95,38 @@ _ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 CARD_IDS: dict[str, str] = {}
 
 
-async def _card(bot, chat_id, key: str, caption: str, markup=None):
+async def reply(update, text, markup=None):
+    """Reply in the same chat/topic as the message; never raises."""
+    try:
+        return await update.effective_message.reply_text(text, parse_mode=HTML, reply_markup=markup,
+                                                         link_preview_options=NO_PREVIEW)
+    except TelegramError:
+        return None
+
+
+def _thread_kw(chat_id, thread) -> dict:
+    tid = THREADS.get(chat_id) if thread is _SAME else thread
+    return {"message_thread_id": tid} if tid else {}
+
+
+async def _send_card(bot, chat_id, key: str, caption: str, markup=None, thread=_SAME):
+    """Send an aurora picture card. Raises TelegramError / OSError."""
+    kw = _thread_kw(chat_id, thread)
+    if key in CARD_IDS:
+        return await bot.send_photo(chat_id, CARD_IDS[key], caption=caption, parse_mode=HTML,
+                                    reply_markup=markup, **kw)
+    with open(os.path.join(_ASSETS, f"{key}.jpg"), "rb") as f:
+        msg = await bot.send_photo(chat_id, f, caption=caption, parse_mode=HTML, reply_markup=markup, **kw)
+    CARD_IDS[key] = msg.photo[-1].file_id
+    return msg
+
+
+async def _card(bot, chat_id, key: str, caption: str, markup=None, thread=_SAME):
     """Send an aurora picture card with a caption; falls back to plain text."""
     try:
-        if key in CARD_IDS:
-            return await bot.send_photo(chat_id, CARD_IDS[key], caption=caption, parse_mode=HTML,
-                                        reply_markup=markup)
-        with open(os.path.join(_ASSETS, f"{key}.jpg"), "rb") as f:
-            msg = await bot.send_photo(chat_id, f, caption=caption, parse_mode=HTML, reply_markup=markup)
-        CARD_IDS[key] = msg.photo[-1].file_id
-        return msg
+        return await _send_card(bot, chat_id, key, caption, markup, thread)
     except (TelegramError, OSError):
-        return await _say(bot, chat_id, caption, markup)
+        return await _say(bot, chat_id, caption, markup, thread=thread)
 
 
 # ---------------------------------------------------------------- helpers
@@ -94,8 +145,14 @@ def _end(context, chat_id=None):
     if t and not t.done() and t is not asyncio.current_task():
         t.cancel()
     if g and chat_id:
-        db.game_ended(chat_id)
+        game_over(chat_id)
     return g
+
+
+def game_over(chat_id: int) -> None:
+    """Bookkeeping shared by every way a game can end."""
+    db.game_ended(chat_id)
+    THREADS.pop(chat_id, None)
 
 
 def _later(g, coro):
@@ -103,12 +160,13 @@ def _later(g, coro):
     old = g.get("task")
     if old and not old.done() and old is not asyncio.current_task():
         old.cancel()
-    g["task"] = asyncio.get_running_loop().create_task(coro)
+    g["task"] = spawn(coro)
 
 
-async def _say(bot, chat_id, text, markup=None):
+async def _say(bot, chat_id, text, markup=None, thread=_SAME):
     try:
-        return await bot.send_message(chat_id, text, parse_mode=HTML, reply_markup=markup)
+        return await bot.send_message(chat_id, text, parse_mode=HTML, reply_markup=markup,
+                                      link_preview_options=NO_PREVIEW, **_thread_kw(chat_id, thread))
     except TelegramError:
         return None
 
@@ -193,7 +251,7 @@ async def top_toggle_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     text, markup = _top_text(update.effective_chat, showing), _top_markup(showing, True)
     try:
-        if query.message and query.message.photo:
+        if getattr(query.message, "photo", None):
             await query.edit_message_caption(caption=text, parse_mode=HTML, reply_markup=markup)
         else:
             await query.edit_message_text(text, parse_mode=HTML, reply_markup=markup)
@@ -253,7 +311,7 @@ async def stopgame_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return await update.effective_message.reply_text("Only the person who started the game or a group admin can stop it.")
     _end(context, update.effective_chat.id)
     reveal = f" The word was <b>{g['answer'].upper()}</b>." if g.get("answer") else ""
-    await _say(context.bot, update.effective_chat.id, f"🌫 Game stopped.{reveal}", menu_markup())
+    await reply(update, f"🌫 Game stopped.{reveal}", menu_markup())
 
 
 async def menu_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -340,6 +398,7 @@ async def start_scramble(update, context, rounds: int):
     g = {"kind": "scr", "round": 0, "rounds": rounds, "answer": None, "scores": {},
          "starter": update.effective_user.id, "solved": True}
     context.chat_data["game"] = g
+    set_thread(chat.id, update.effective_message)
     db.game_started(chat.id, "Scramble")
     await _card(context.bot, chat.id, "star",
                 f"🌟 <b>Scramble</b> · {rounds} rounds\n\n"
@@ -397,11 +456,13 @@ async def _scramble_guess(update, context, g, text: str):
 
 
 async def _scramble_finish(context, chat_id, g):
-    context.chat_data.pop("game", None)
-    db.game_ended(chat_id)
+    if context.chat_data.get("game") is g:
+        context.chat_data.pop("game", None)
+    thread = THREADS.get(chat_id)
+    game_over(chat_id)
     if not g["scores"]:
         return await _say(context.bot, chat_id, "🌙 Scramble over — the stars kept their secrets this time.",
-                          again("g:scr", "🌟 Play again"))
+                          again("g:scr", "🌟 Play again"), thread=thread)
     ranked = sorted(g["scores"].items(), key=lambda kv: -kv[1][1])
     best = ranked[0][1][1]
     for uid, (name, pts) in ranked:
@@ -412,7 +473,7 @@ async def _scramble_finish(context, chat_id, g):
     lines = [f"{['🥇', '🥈', '🥉'][i] if i < 3 else '✨'} {html.escape(n)} — {p} {CUR}"
              for i, (_, (n, p)) in enumerate(ranked[:10])]
     await _say(context.bot, chat_id, "🌟 <b>Scramble complete</b>\n\n" + "\n".join(lines),
-               again("g:scr", "🌟 Play again"))
+               again("g:scr", "🌟 Play again"), thread=thread)
 
 
 # ---------------------------------------------------------------- 🌟 hourly scramble drops
@@ -423,15 +484,31 @@ def next_hour_ist(now: float | None = None) -> int:
     return ((t + IST) // 3600 + 1) * 3600 - IST
 
 
+def _gone(e: Exception) -> bool:
+    """True when the error means the bot is no longer in that chat (removed, banned, chat deleted)."""
+    msg = str(e).lower()
+    return isinstance(e, Forbidden) or "chat not found" in msg or "not enough rights to send" in msg
+
+
 async def drop_star(bot, chat_id: int) -> bool:
-    """Post a scramble drop in a group. Returns False if the bot can't post there."""
+    """Post a scramble drop in a group (always in the main chat, never a game topic).
+    Returns False only if the bot is gone from that group; a network hiccup just skips this hour."""
     word = pick_word(chat_id)
-    msg = await _card(bot, chat_id, "star",
-                      challenge_text(word) + f"\n\n<i>Fades in {DROP_TIMEOUT // 60} minutes</i>")
-    if not msg:
-        return False
+    text = challenge_text(word) + f"\n\n<i>Fades in {DROP_TIMEOUT // 60} minutes</i>"
+    try:
+        try:
+            await _send_card(bot, chat_id, "star", text, thread=None)
+        except OSError:
+            await bot.send_message(chat_id, text, parse_mode=HTML)
+    except TelegramError as e:
+        if _gone(e):
+            return False
+        try:                                  # the photo failed for another reason: try plain text
+            await bot.send_message(chat_id, text, parse_mode=HTML)
+        except TelegramError as e2:
+            return not _gone(e2)
     star = {"answer": word, "posted": time.time()}
-    star["task"] = asyncio.get_running_loop().create_task(_drop_timeout(bot, chat_id, star))
+    star["task"] = spawn(_drop_timeout(bot, chat_id, star))
     DROPS[chat_id] = star
     return True
 
@@ -448,11 +525,12 @@ async def _drop_timeout(bot, chat_id, star):
         waited = at
         if DROPS.get(chat_id) is not star:
             return
-        await _say(bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(star['answer'], last=i > 0)}</code>")
+        await _say(bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(star['answer'], last=i > 0)}</code>",
+                   thread=None)
     await asyncio.sleep(DROP_TIMEOUT - waited)
     if DROPS.get(chat_id) is star:
         DROPS.pop(chat_id, None)
-        await _say(bot, chat_id, f"🌫 Time's up — the word was <b>{star['answer'].upper()}</b>.")
+        await _say(bot, chat_id, f"🌫 Time's up — the word was <b>{star['answer'].upper()}</b>.", thread=None)
 
 
 async def _drop_guess(update, context, text: str) -> bool:
@@ -468,9 +546,9 @@ async def _drop_guess(update, context, text: str) -> bool:
     pts = speed_reward(took)
     db.add_game_points(chat_id, user.id, user.first_name, pts, game="scramble")
     db.record_game(user.id, "scramble", won=True)
-    await _say(context.bot, chat_id, f"🏆 {mention(user.id, user.first_name)} solved it! — "
-                                     f"<b>{star['answer'].upper()}</b>\n\n{CUR} {CURN} won: <b>{pts}</b>\n"
-                                     f"⏱️ Time: {fmt_time(took)}")
+    await reply(update, f"🏆 {mention(user.id, user.first_name)} solved it! — "
+                        f"<b>{star['answer'].upper()}</b>\n\n{CUR} {CURN} won: <b>{pts}</b>\n"
+                        f"⏱️ Time: {fmt_time(took)}")
     return True
 
 
@@ -576,4 +654,5 @@ def register(app):
     app.add_handler(CommandHandler("stopgame", stopgame_cmd, filters=GROUPS))
     app.add_handler(CallbackQueryHandler(menu_cb, pattern=r"^g:(mw4|mw5|mw6|scr|chain|lb|menu)$"))
     app.add_handler(MessageHandler(GROUPS & filters.StatusUpdate.NEW_CHAT_MEMBERS, added_to_group))
-    app.add_handler(MessageHandler(GROUPS & filters.TEXT & ~filters.COMMAND, group_text))
+    app.add_handler(MessageHandler(GROUPS & filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND,
+                                   group_text))

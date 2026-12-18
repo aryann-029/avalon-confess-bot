@@ -50,32 +50,43 @@ BRITISH = """colour colours coloured favourite favourites honour honours neighbo
              travelled travelling cancelled grey jewellery cheque programme catalogue dialogue
              mum cosy defence licence practise analyse""".split()
 
-_dictionary: set[str] | None = None
+_dictionary: set[str] | None = None    # built-in words (spell-check list + British + word bank)
+_approved: set[str] | None = None      # words the owner added with /addword or the Add button
 
 
 def dictionary() -> set[str]:
     global _dictionary
     if _dictionary is None:
         with gzip.open(os.path.join(_HERE, "assets", "words.txt.gz"), "rt", encoding="utf-8") as f:
-            _dictionary = set(f.read().split())
-        _dictionary.update(BRITISH)
+            words = set(f.read().split())
+        words.update(BRITISH)
         import wordbank
         for block in (wordbank.EASY, wordbank.MEDIUM, wordbank.HARD):
-            _dictionary.update(w.lower() for w in block.split() if w.isalpha())
-        try:
-            import db
-            _dictionary.update(db.approved_words())
-        except Exception:
-            pass
+            words.update(w.lower() for w in block.split() if w.isalpha())
+        _dictionary = words
     return _dictionary
 
 
+def approved() -> set[str]:
+    global _approved
+    if _approved is None:
+        import db
+        _approved = set(db.approved_words())
+    return _approved
+
+
 def add_word(w: str) -> None:
-    dictionary().add(w.lower())
+    approved().add(w.lower())
+
+
+def remove_word(w: str) -> None:
+    """Undo an owner-added word (built-in words can't be removed)."""
+    approved().discard(w.lower())
 
 
 def is_word(w: str) -> bool:
-    return w.lower() in dictionary()
+    w = w.lower()
+    return w in dictionary() or w in approved()
 
 
 def _clean(words, length=None):

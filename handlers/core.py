@@ -29,8 +29,12 @@ async def gatekeeper(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if user is None or user.is_bot:
         return
-    db.add_user(user.id, user.username, user.full_name)
     chat = update.effective_chat
+    if chat and chat.type == ChatType.PRIVATE:
+        db.add_user(user.id, user.username, user.full_name)
+    else:
+        # groups/channels: don't collect everyone who chats there — only keep known names fresh
+        db.refresh_user(user.id, user.username, user.full_name)
     if chat and chat.type == ChatType.PRIVATE and db.mark_started(user.id):
         msg = update.effective_message
         text = (msg.text or "") if msg else ""
@@ -58,9 +62,9 @@ async def home(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = texts.WELCOME + (texts.WELCOME_INBOX.format(n=received) if received else "") + texts.WELCOME_FOOT
     markup = kb.main_menu()
     query = update.callback_query
-    if query and query.message and query.message.photo:
+    if query and getattr(query.message, "photo", None):
         return await respond(update, text, markup)
-    if query and query.message:                  # leaving a text screen: swap it for the card
+    if query and query.message and getattr(query.message, "is_accessible", True):   # leaving a text screen
         try:
             await query.message.delete()
         except TelegramError:
@@ -193,9 +197,16 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
         return
     log.error("Unhandled error", exc_info=err)
     tb = "".join(traceback.format_exception(type(err), err, err.__traceback__))[-1500:]
+    where = ""
+    chat, user = getattr(update, "effective_chat", None), getattr(update, "effective_user", None)
+    if chat or user:
+        query, msg = getattr(update, "callback_query", None), getattr(update, "effective_message", None)
+        what = query.data if query else ((getattr(msg, "text", None) or "")[:40] if msg else "")
+        where = (f"\n📍 {html.escape(chat.type if chat else '?')} <code>{chat.id if chat else '?'}</code>"
+                 f" · user <code>{user.id if user else '?'}</code> · <code>{html.escape(what or '-')}</code>")
     await logs.send(context.bot, "system",
                     f"⚠️ <b>Error:</b> {html.escape(type(err).__name__)}: "
-                    f"{html.escape(str(err))[:300]}\n<pre>{html.escape(tb)}</pre>")
+                    f"{html.escape(str(err))[:300]}{where}\n<pre>{html.escape(tb)}</pre>")
 
 
 def register(app):
@@ -211,6 +222,8 @@ def register(app):
     app.add_handler(CallbackQueryHandler(menu_cb, pattern=r"^menu:"))
     app.add_handler(CallbackQueryHandler(cancel, pattern=r"^cancel$"))
     app.add_handler(CallbackQueryHandler(noop_cb, pattern=r"^noop$"))
-    app.add_handler(MessageHandler(PRIVATE & filters.TEXT & ~filters.COMMAND, text_input))
-    app.add_handler(MessageHandler(PRIVATE & ~filters.TEXT & ~filters.COMMAND, non_text))
+    # UpdateType.MESSAGE: edited messages are ignored (they'd re-run the last step or crash)
+    new = filters.UpdateType.MESSAGE
+    app.add_handler(MessageHandler(PRIVATE & new & filters.TEXT & ~filters.COMMAND, text_input))
+    app.add_handler(MessageHandler(PRIVATE & new & ~filters.TEXT & ~filters.COMMAND, non_text))
     app.add_error_handler(on_error)
