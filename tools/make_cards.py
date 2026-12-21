@@ -75,7 +75,7 @@ def stone(d, cx, cy, rx, ry, seed):
     d.polygon(pts, fill=(18, 18, 32, 255))
     d.chord([cx - rx * 0.85, cy - ry * 0.95, cx + rx * 0.7, cy + ry * 0.3], 190, 330, fill=(70, 66, 100, 200))
 
-def card(seed, title, subtitle, out):
+def card(seed, title, subtitle, out, middle=False):
     sk = sky(seed)
     hh = H - HZ
     refl = sk.crop((0, HZ - hh, W, HZ)).transpose(Image.FLIP_TOP_BOTTOM).filter(ImageFilter.GaussianBlur(3))
@@ -94,8 +94,9 @@ def card(seed, title, subtitle, out):
         s = (cy - HZ) / hh
         stone(d, cx, cy, (20 + 55 * s) * sz, (8 + 20 * s) * sz, seed * 10 + i)
     # legibility glow + title
+    dy = H * 0.27 if middle else 0          # middle=True: centre the title block on the card
     glow = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(glow).rounded_rectangle([W * 0.20, H * 0.05, W * 0.80, H * 0.40], radius=80, fill=255)
+    ImageDraw.Draw(glow).rounded_rectangle([W * 0.20, H * 0.05 + dy, W * 0.80, H * 0.40 + dy], radius=80, fill=255)
     glow = glow.filter(ImageFilter.GaussianBlur(55))
     img = Image.composite(Image.new("RGB", (W, H), (8, 6, 22)), img, glow.point(lambda v: int(v * 0.5)))
     d = ImageDraw.Draw(img)
@@ -103,18 +104,18 @@ def card(seed, title, subtitle, out):
     sf = ImageFont.truetype(F + "CrimsonText-Italic.ttf", 40)
     cream, lav, gold = (248, 240, 222), (226, 212, 244), (232, 205, 150)
     tw = d.textlength(title, font=tf)
-    d.text(((W - tw) / 2, H * 0.085), title, font=tf, fill=cream)
-    y = int(H * 0.275); half = 150
+    d.text(((W - tw) / 2, H * 0.085 + dy), title, font=tf, fill=cream)
+    y = int(H * 0.275 + dy); half = 150
     d.line([W / 2 - half, y, W / 2 - 14, y], fill=gold, width=2); d.line([W / 2 + 14, y, W / 2 + half, y], fill=gold, width=2)
     d.polygon([(W / 2, y - 7), (W / 2 + 7, y), (W / 2, y + 7), (W / 2 - 7, y)], fill=gold)
     sw = d.textlength(subtitle, font=sf)
-    d.text(((W - sw) / 2, H * 0.295), subtitle, font=sf, fill=lav)
+    d.text(((W - sw) / 2, H * 0.295 + dy), subtitle, font=sf, fill=lav)
     d.rounded_rectangle([22, 22, W - 22, H - 22], radius=16, outline=(214, 186, 128), width=2)
     img.save(out, quality=88)
 
 A = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets") + os.sep
 card(11, "A V A L O N   G A M E S", "gentle games for the night", A + "games.jpg")
 card(23, "L E A D E R B O A R D", "the brightest stars", A + "top.jpg")
-card(37, "A   F A L L I N G   S T A R", "catch it before it fades", A + "star.jpg")
+card(37, "A   F A L L I N G   S T A R", "catch it before it fades", A + "star.jpg", middle=True)
 card(52, "M O O N W O R D", "find the word hidden in the sky", A + "moon.jpg")
 print("ok")

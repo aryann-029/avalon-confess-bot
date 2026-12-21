@@ -23,10 +23,10 @@ def setup(db_path, old_schema_sql=None, **env):
     const.ParseMode = types.SimpleNamespace(HTML="HTML"); const.ChatType = types.SimpleNamespace(PRIVATE="private")
     err = types.ModuleType("telegram.error")
     class TelegramError(Exception): pass
-    class BadRequest(TelegramError): pass
+    class NetworkError(TelegramError): pass
+    class BadRequest(NetworkError): pass          # same hierarchy as python-telegram-bot
     class RetryAfter(TelegramError):
         def __init__(self, retry_after): super().__init__("flood"); self.retry_after = retry_after
-    class NetworkError(TelegramError): pass
     class Forbidden(TelegramError): pass
     err.TelegramError, err.BadRequest, err.RetryAfter, err.NetworkError = TelegramError, BadRequest, RetryAfter, NetworkError
     err.Forbidden = Forbidden
@@ -60,7 +60,10 @@ class World:
                 w.documents.append((chat, filename, data, caption))
                 return w._out(chat, "document", caption, kw)
             async def delete_message(self, chat, mid): w.sent.append((chat, "deleted", f"<deleted {mid}>", None, None))
-            async def edit_message_text(self, *a, **k): pass
+            async def edit_message_text(self, text, chat_id=None, message_id=None, **k):
+                w.sent.append((chat_id, "edited", text, None, message_id))
+            async def edit_message_caption(self, chat_id=None, message_id=None, caption=None, **k):
+                w.sent.append((chat_id, "edited", caption, None, message_id))
             async def get_me(self): return types.SimpleNamespace(id=999)
             async def get_chat(self, chat):
                 return types.SimpleNamespace(id=chat, username=w.groups.get(chat, {}).get("username"))

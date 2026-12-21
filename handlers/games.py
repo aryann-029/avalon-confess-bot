@@ -414,8 +414,9 @@ async def _scramble_next(context, chat_id, g):
         return await _scramble_finish(context, chat_id, g)
     word = pick_word(chat_id)
     g["round"] += 1
-    g.update(answer=word, solved=False, hinted=False, posted=time.time())
-    await _say(context.bot, chat_id, challenge_text(word, f"🌟 <b>Round {g['round']}/{g['rounds']}</b> 🌟"))
+    base = challenge_text(word, f"🌟 <b>Round {g['round']}/{g['rounds']}</b> 🌟")
+    g.update(answer=word, solved=False, hinted=False, posted=time.time(), base=base, hints=[])
+    g["msg"] = await _say(context.bot, chat_id, base)
     _later(g, _scramble_timer(context, chat_id, g, g["round"]))
 
 
@@ -425,12 +426,17 @@ async def _scramble_timer(context, chat_id, g, round_no):
         return
     g["hinted"] = True
     w = g["answer"]
-    await _say(context.bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(w)}</code>")
+    m = await _say(context.bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(w)}</code>")
+    if m:
+        g["hints"].append(m)
     await asyncio.sleep(SCRAMBLE_REVEAL_AFTER)
     if context.chat_data.get("game") is not g or g["round"] != round_no or g["solved"]:
         return
     g["solved"] = True
-    await _say(context.bot, chat_id, f"🌫 It was <b>{w.upper()}</b>.")
+    await _delete(context.bot, chat_id, g["hints"])
+    if not await _reveal(context.bot, chat_id, g.get("msg"), g["base"],
+                         f"🌫 Correct word: <b>{w.upper()}</b> · nobody got this one"):
+        await _say(context.bot, chat_id, f"🌫 It was <b>{w.upper()}</b>.")
     await asyncio.sleep(SCRAMBLE_GAP)
     await _scramble_next(context, chat_id, g)
 
@@ -445,9 +451,12 @@ async def _scramble_guess(update, context, g, text: str):
     name, total = g["scores"].get(user.id, (user.first_name, 0))
     g["scores"][user.id] = (user.first_name, total + pts)
     db.add_game_points(chat_id, user.id, user.first_name, pts, game="scramble")
+    word, hints, msg, base = g["answer"], g.get("hints", []), g.get("msg"), g.get("base", "")
     await _say(context.bot, chat_id, f"🏆 {mention(user.id, user.first_name)} solved it! — "
-                                     f"<b>{g['answer'].upper()}</b>\n{CUR} {CURN} won: <b>{pts}</b>\n"
+                                     f"<b>{word.upper()}</b>\n{CUR} {CURN} won: <b>{pts}</b>\n"
                                      f"⏱️ Time: {fmt_time(took)}")
+    await _delete(context.bot, chat_id, hints)
+    await _reveal(context.bot, chat_id, msg, base, answer_line(word, user, took))
 
     async def gap():
         await asyncio.sleep(SCRAMBLE_GAP)
@@ -494,23 +503,57 @@ async def drop_star(bot, chat_id: int) -> bool:
     """Post a scramble drop in a group (always in the main chat, never a game topic).
     Returns False only if the bot is gone from that group; a network hiccup just skips this hour."""
     word = pick_word(chat_id)
-    text = challenge_text(word) + f"\n\n<i>Fades in {DROP_TIMEOUT // 60} minutes</i>"
+    base = challenge_text(word)
+    text = base + f"\n\n<i>Fades in {DROP_TIMEOUT // 60} minutes</i>"
     try:
         try:
-            await _send_card(bot, chat_id, "star", text, thread=None)
+            msg = await _send_card(bot, chat_id, "star", text, thread=None)
         except OSError:
-            await bot.send_message(chat_id, text, parse_mode=HTML)
+            msg = await bot.send_message(chat_id, text, parse_mode=HTML)
     except TelegramError as e:
         if _gone(e):
             return False
         try:                                  # the photo failed for another reason: try plain text
-            await bot.send_message(chat_id, text, parse_mode=HTML)
+            msg = await bot.send_message(chat_id, text, parse_mode=HTML)
         except TelegramError as e2:
             return not _gone(e2)
-    star = {"answer": word, "posted": time.time()}
+    star = {"answer": word, "posted": time.time(), "msg": msg, "base": base, "hints": []}
     star["task"] = spawn(_drop_timeout(bot, chat_id, star))
     DROPS[chat_id] = star
     return True
+
+
+async def _reveal(bot, chat_id, msg, base: str, line: str) -> bool:
+    """Write the result as the last line of the puzzle message itself (photo caption or text)."""
+    if not msg:
+        return False
+    try:
+        if getattr(msg, "photo", None):
+            await bot.edit_message_caption(chat_id=chat_id, message_id=msg.message_id,
+                                           caption=f"{base}\n\n{line}", parse_mode=HTML)
+        else:
+            await bot.edit_message_text(f"{base}\n\n{line}", chat_id=chat_id, message_id=msg.message_id,
+                                        parse_mode=HTML, link_preview_options=NO_PREVIEW)
+        return True
+    except TelegramError:
+        return False
+
+
+async def _delete(bot, chat_id, msgs) -> None:
+    """Remove hint messages once the puzzle is over."""
+    for m in msgs:
+        try:
+            await bot.delete_message(chat_id, m.message_id)
+        except TelegramError:
+            pass
+    msgs.clear()
+
+
+def answer_line(word: str, user=None, took: float | None = None) -> str:
+    if user:
+        return (f"✅ Correct word: <b>{word.upper()}</b> · solved by "
+                f"{mention(user.id, user.first_name)} in {fmt_time(took)}")
+    return f"🌫 Correct word: <b>{word.upper()}</b> · the star faded unsolved"
 
 
 def hint_pattern(word: str, last: bool = False) -> str:
@@ -525,12 +568,16 @@ async def _drop_timeout(bot, chat_id, star):
         waited = at
         if DROPS.get(chat_id) is not star:
             return
-        await _say(bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(star['answer'], last=i > 0)}</code>",
-                   thread=None)
+        m = await _say(bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(star['answer'], last=i > 0)}</code>",
+                       thread=None)
+        if m:
+            star["hints"].append(m)
     await asyncio.sleep(DROP_TIMEOUT - waited)
     if DROPS.get(chat_id) is star:
         DROPS.pop(chat_id, None)
-        await _say(bot, chat_id, f"🌫 Time's up — the word was <b>{star['answer'].upper()}</b>.", thread=None)
+        await _delete(bot, chat_id, star["hints"])
+        if not await _reveal(bot, chat_id, star.get("msg"), star["base"], answer_line(star["answer"])):
+            await _say(bot, chat_id, f"🌫 Time's up — the word was <b>{star['answer'].upper()}</b>.", thread=None)
 
 
 async def _drop_guess(update, context, text: str) -> bool:
@@ -549,6 +596,9 @@ async def _drop_guess(update, context, text: str) -> bool:
     await reply(update, f"🏆 {mention(user.id, user.first_name)} solved it! — "
                         f"<b>{star['answer'].upper()}</b>\n\n{CUR} {CURN} won: <b>{pts}</b>\n"
                         f"⏱️ Time: {fmt_time(took)}")
+    await _delete(context.bot, chat_id, star.get("hints", []))
+    await _reveal(context.bot, chat_id, star.get("msg"), star.get("base", ""),
+                  answer_line(star["answer"], user, took))
     return True
 
 

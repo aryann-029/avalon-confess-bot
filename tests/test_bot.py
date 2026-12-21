@@ -555,14 +555,30 @@ async def run():
     check("fast answer earns the top speed reward (+5), once", db.stardust(B)["total"] == before + 5
           and sum("solved it!" in str(x[2]) for x in W.screens[-3:]) == 1)
     check("speed bands: slower = less", [G.speed_reward(s) for s in (10, 90, 200, 500)] == [5, 4, 3, 2])
+    n0 = len(W.sent)
     await G.drop_star(W.bot, GRP)
+    card_id = W.n
     w2 = G.DROPS[GRP]["answer"]
     await tick(0.25)
-    hints = [x for x in gsent()[-3:] if "Hint:" in x]
+    out = W.sent[n0:]
+    hints = [x[2] for x in out if x[0] == GRP and "Hint:" in str(x[2])]
     check("drops give two hints: first letter, then first + last",
           len(hints) == 2 and hints[0].count("_") == len(w2) - 1 and hints[1].count("_") == len(w2) - 2
           and w2[-1].upper() + "</code>" in hints[1])
-    check("unsolved drops time out and reveal the word", "Time's up" in gsent()[-1] and GRP not in G.DROPS)
+    check("hints disappear when the star fades", sum(x[1] == "deleted" for x in out) == 2)
+    edits = [x for x in out if x[1] == "edited"]
+    check("the answer is written on the star card itself (last line), no new message",
+          GRP not in G.DROPS and edits and edits[-1][4] == card_id
+          and edits[-1][2].rstrip().splitlines()[-1].count(w2.upper()) == 1
+          and not any("Time's up" in str(x[2]) for x in out))
+    n0 = len(W.sent)
+    await G.drop_star(W.bot, GRP)
+    card_id, w3 = W.n, G.DROPS[GRP]["answer"]
+    await W.gtext(31, GRP, w3)
+    out = W.sent[n0:]
+    edits = [x for x in out if x[1] == "edited" and x[4] == card_id]
+    check("a solved star shows the word and the solver on its card", edits and w3.upper() in edits[-1][2]
+          and "solved by" in edits[-1][2])
     picks = __import__("collections").Counter(
         next(t for t, ws in wordbank.tiers().items() if w in ws) for w in (G.pick_word(-999) for _ in range(300)))
     check("mostly easy words (4–5 letters), hard ones rare", picks["easy"] > 160 and picks["hard"] < 40)
@@ -591,8 +607,11 @@ async def run():
     await W.gcmd(A, GRP, G.scramble_cmd, ["2"])
     g = W.chat_datas[GRP]["game"]
     check("/scramble rounds use the challenge format", "Round 1/2" in gsent()[-1] and "🔤 Word:" in gsent()[-1])
+    n0 = len(W.sent)
     await W.gtext(30, GRP, g["answer"])
-    check("round solved with speed reward", "solved it!" in gsent()[-1])
+    out = W.sent[n0:]
+    check("round solved with speed reward", any("solved it!" in str(x[2]) for x in out)
+          and any(x[1] == "edited" and g["answer"].upper() in str(x[2]) for x in out))
     await tick(0.25)
     check("rounds finish with a summary", any("Scramble complete" in x for x in gsent()))
     G.DROP_TIMEOUT, G.DROP_HINTS = 600, (120, 300)

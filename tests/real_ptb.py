@@ -296,6 +296,20 @@ async def run():
     check("hourly drops go to the main chat, not the last game's topic", drop and not thread_of(drop[-1]))
     games.DROPS.pop(GROUP)["task"].cancel()
 
+    print("\n[drops: hints vanish, answer on the card]")
+    games.DROP_HINTS, games.DROP_TIMEOUT = (0.05, 0.1), 0.2
+    n = len(SENT)
+    await games.drop_star(app.bot, GROUP)
+    word = games.DROPS[GROUP]["answer"]
+    await asyncio.sleep(0.4)
+    calls = SENT[n:]
+    caps = [p for a, p in calls if a == "editMessageCaption"]
+    check("the star card's caption gets the correct word as its last line",
+          caps and caps[-1]["caption"].rstrip().splitlines()[-1].count(word.upper()) == 1, caps)
+    check("both hint messages are deleted", sum(a == "deleteMessage" for a, _ in calls) == 2)
+    check("no separate 'Time's up' message", not any("Time's up" in str(p.get("text")) for _, p in calls))
+    games.DROP_HINTS, games.DROP_TIMEOUT = (120, 300), 600
+
     print("\n[drops and Telegram errors]")
     FAIL_NEXT["sendPhoto"] = (502, "Bad Gateway")
     FAIL_NEXT["sendMessage"] = (502, "Bad Gateway")
@@ -305,6 +319,19 @@ async def run():
     FAIL_NEXT["sendPhoto"] = (403, "Forbidden: bot was kicked from the supergroup chat")
     check("being removed does", await games.drop_star(app.bot, GROUP) is False)
     check("no errors in group games", not errors_since(0), errors_since(0))
+
+    print("\n[error reporting]")
+    from types import SimpleNamespace
+    from telegram.error import BadRequest, NetworkError
+    from handlers import core
+    for err, should_report, name in [
+            (BadRequest("Can't parse entities: unclosed tag"), True, "a Bad Request (a real bug) is reported"),
+            (BadRequest("Not enough rights to send text messages to the chat"), False,
+             "a group muting Avalon is not reported"),
+            (NetworkError("Bad Gateway"), False, "a one-off network blip is not reported")]:
+        n = len(SENT)
+        await core.on_error(None, SimpleNamespace(error=err, bot=app.bot))
+        check(name, bool(errors_since(n)) == should_report, errors_since(n))
 
     print("\n[privacy: group chatter]")
     await say(app, 7777, GROUP, "just chatting here")

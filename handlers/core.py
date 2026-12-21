@@ -6,7 +6,7 @@ import traceback
 
 from telegram import Update
 from telegram.constants import ChatType
-from telegram.error import NetworkError, TelegramError
+from telegram.error import BadRequest, Forbidden, NetworkError, TelegramError
 from telegram.ext import (ApplicationHandlerStop, CallbackQueryHandler, CommandHandler,
                           ContextTypes, MessageHandler, TypeHandler, filters)
 
@@ -184,7 +184,15 @@ _net_errors: list[float] = []
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
     err = context.error
-    if isinstance(err, NetworkError):
+    if isinstance(err, (BadRequest, Forbidden)) and any(
+            s in str(err).lower() for s in ("not enough rights", "chat_write_forbidden", "bot was kicked",
+                                            "bot is not a member", "have no rights to send")):
+        # a group muted or removed Avalon — nothing to fix on our side
+        log.info("Can't post in a chat (muted or removed): %s", err)
+        return
+    # BadRequest is a subclass of NetworkError in python-telegram-bot, but it means a real bug:
+    # only true connection problems count as blips
+    if isinstance(err, NetworkError) and not isinstance(err, BadRequest):
         # Telegram connection blips (Bad Gateway, timeouts). The bot retries by itself, so
         # these don't go to System Logs — unless they keep happening (a real outage).
         import time
