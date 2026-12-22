@@ -9,6 +9,7 @@ binamralamsal/WordSeek, MIT; code written for Avalon).
 The whole group shares 30 guesses. Feedback: 🟩 right spot · 🟨 wrong spot · 🟥 not in the word.
 The winner earns 30 minus the guesses already made, in ✨ Stardust.
 """
+import asyncio
 import datetime as dt
 import hashlib
 import html
@@ -24,7 +25,8 @@ import db
 import wordbank
 import wordlists
 from handlers import router
-from handlers.games import CUR, CURN, _card, _say, game_over, reply, set_thread
+from handlers.games import (CUR, CURN, GAME_IDLE, _card, _later, _say, game_busy, game_over, reply, set_thread,
+                            touch)
 from utils import HTML
 
 GAME = "wordseek"
@@ -90,19 +92,17 @@ async def new_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def start_seek(update: Update, context: ContextTypes.DEFAULT_TYPE, length: int):
     """Start a WordSeek game (from /new… or a games-menu button)."""
     chat = update.effective_chat
-    g = context.chat_data.get("game")
-    if g:
-        if g.get("kind") == "seek":
-            return await update.effective_message.reply_text(
-                f"🌙 A {g['length']}-letter WordSeek is already running — keep guessing, or /end it.")
-        return await update.effective_message.reply_text("🌙 Another game is running — /stopgame to end it first.")
+    if await game_busy(update, context):
+        return
     recent = set(db.recent_words(chat.id))
     choices = [w for w in _answers(length) if w not in recent] or _answers(length)
     answer = random.choice(choices)
     db.touch_group(chat.id, chat.title, getattr(chat, "username", None), count_message=False)
     db.push_recent_word(chat.id, answer)
-    context.chat_data["game"] = {"kind": "seek", "answer": answer, "length": length, "guesses": [],
-                                 "players": set(), "starter": update.effective_user.id, "votes": set()}
+    g = {"kind": "seek", "answer": answer, "length": length, "guesses": [],
+         "players": set(), "starter": update.effective_user.id, "votes": set()}
+    context.chat_data["game"] = g
+    _keep_alive(context, chat.id, g)
     db.game_started(chat.id, "WordSeek")
     set_thread(chat.id, update.effective_message)
     await _card(context.bot, chat.id, "moon",
@@ -124,6 +124,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, g: dict, t
         return await reply(update, "Someone has already guessed that word — try another one!")
     user, chat_id = update.effective_user, update.effective_chat.id
     g["players"].add(user.id)
+    _keep_alive(context, chat_id, g)
 
     if word == g["answer"]:
         # claim the win before any await, so two simultaneous correct answers can't both be paid
@@ -152,6 +153,25 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE, g: dict, t
     await _say(context.bot, chat_id,
                f"🌙 <b>{g['length']}-letter WordSeek</b> · <i>{len(g['guesses'])}/{MAX_GUESSES} guesses</i>\n"
                + (f"<i>…{hidden} earlier</i>\n" if hidden > 0 else "") + rows)
+
+
+def _keep_alive(context, chat_id, g) -> None:
+    """(Re)start the quiet-game timer: no valid guess for GAME_IDLE seconds closes the game."""
+    touch(g)
+    _later(g, _close_if_quiet(context, chat_id, g))
+
+
+async def _close_if_quiet(context, chat_id, g):
+    await asyncio.sleep(GAME_IDLE)
+    if context.chat_data.get("game") is not g:
+        return
+    context.chat_data.pop("game", None)
+    for uid in g["players"]:
+        db.record_game(uid, GAME, won=False)
+    await _say(context.bot, chat_id, f"🌫 WordSeek closed after {GAME_IDLE // 60} quiet minutes. "
+                                     f"The word was <b>{g['answer'].upper()}</b>.\n"
+                                     f"Start again with /new{g['length']}")
+    game_over(chat_id)
 
 
 async def end_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):

@@ -332,7 +332,30 @@ async def run():
     await gcmd_text(B, GRP, WS.new_cmd, "/new4")
     check("second /new in the same group doesn't start another", "already running" in W.last()[2])
     await gcmd_text(B, GRP, WC.start_cmd, "/startclassic")
-    check("a different game can't start while one runs", "Another game is running" in gsent()[-1])
+    check("a different game can't start while one runs, and the message says how to end it",
+          "already running" in W.last()[2] and "WordSeek" in W.last()[2] and "/end" in W.last()[2])
+    import handlers.games as _G
+    _g = W.chat_datas[GRP]["game"]
+    _active = _g["active"]
+    _g["active"] = _active - _G.GAME_IDLE - 1                 # pretend nobody has played for 10+ minutes
+    await gcmd_text(B, GRP, WC.start_cmd, "/startclassic")
+    check("a game that went quiet is closed (word revealed) so a new one can start",
+          any("gone quiet" in str(x[2]) and _g["answer"].upper() in str(x[2]) for x in W.screens[-3:])
+          and W.chat_datas[GRP]["game"]["kind"] == "chain")
+    G_stop = W.chat_datas[GRP]["game"]
+    _G._end(W.gctx(A, GRP), GRP)
+    W.chat_datas[GRP].pop("game", None)
+    _idle = _G.GAME_IDLE
+    import handlers.wordseek as _WS
+    _G.GAME_IDLE = _WS.GAME_IDLE = 0.05
+    await gcmd_text(A, GRP, WS.new_cmd, "/new5")
+    _w = W.chat_datas[GRP]["game"]["answer"]
+    await asyncio.sleep(0.15)
+    check("an untouched WordSeek closes by itself and reveals the word",
+          "game" not in W.chat_datas[GRP] and any("quiet minutes" in x and _w.upper() in x for x in gsent()[-2:]))
+    _G.GAME_IDLE = _WS.GAME_IDLE = _idle
+    await gcmd_text(A, GRP, WS.new_cmd, "/new5")
+    W.chat_datas[GRP]["game"]["answer"] = "dream"           # same answer as before for the checks below
     n, ns = len(gsent()), len(W.screens)
     await W.gtext(B, GRP, "hello there friends")
     await W.gtext(B, GRP, "abc")

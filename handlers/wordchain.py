@@ -28,7 +28,7 @@ import wordbank
 import wordlists
 import logging
 
-from handlers.games import CUR, _say, game_over, mention, reply, set_thread, spawn
+from handlers.games import CUR, _say, game_busy, game_over, mention, reply, set_thread, spawn, touch
 
 log = logging.getLogger(__name__)
 from utils import HTML
@@ -160,12 +160,14 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def open_lobby(update, context, mode: str):
     chat, user = update.effective_chat, update.effective_user
     g = context.chat_data.get("game")
-    if g:
-        if g.get("kind") == "chain" and g["obj"].state == "lobby":
-            return await _join(update, context, g["obj"])
-        return await _say(context.bot, chat.id, "🌙 Another game is running — /stopgame to end it first.")
+    task = g.get("task") if g else None
+    if g and g.get("kind") == "chain" and g["obj"].state == "lobby" and task and not task.done():
+        return await _join(update, context, g["obj"])     # /startclassic during a lobby = join it
+    if await game_busy(update, context):
+        return
     game = Chain(chat.id, mode, user.id)
     g = {"kind": "chain", "obj": game, "starter": user.id}
+    touch(g)
     context.chat_data["game"] = g
     db.game_started(chat.id, f"Word Chain ({MODES[mode]})")
     set_thread(chat.id, update.effective_message)
@@ -275,6 +277,7 @@ async def _main(context, g):
     try:
         while game.time_left > 0:
             await asyncio.sleep(TICK)
+            touch(g)
             game.time_left -= 1
             if game.time_left in (15, 30, 60):
                 await _say(bot, game.chat_id, f"{game.time_left}s left to /join.")
@@ -286,6 +289,7 @@ async def _main(context, g):
         game.alive = list(game.players)
         await _init(bot, game)
         while True:
+            touch(g)                       # a running game is never "quiet" — turns time out on their own
             uid, name = game.current()
             game.answered.clear()
             game.accepting = True          # open before the prompt, so a very fast answer isn't lost

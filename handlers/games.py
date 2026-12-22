@@ -139,6 +139,48 @@ def _game(context):
     return context.chat_data.get("game")
 
 
+GAME_IDLE = 600                   # a game with no activity for 10 minutes counts as abandoned
+GAME_NAMES = {"seek": "WordSeek", "chain": "Word Chain", "scr": "Scramble"}
+_HOW_TO_END = {"seek": "keep guessing, or /end to vote it closed",
+               "chain": "wait for it to finish",
+               "scr": "play along — it ends after its rounds"}
+
+
+def touch(g) -> None:
+    """Mark a game as active right now."""
+    g["active"] = time.time()
+
+
+def _stale(g) -> bool:
+    task = g.get("task")
+    if g.get("kind") in ("chain", "scr") and task is not None and task.done():
+        return True                                  # its game loop has stopped
+    return time.time() - g.get("active", 0) > GAME_IDLE
+
+
+async def game_busy(update, context) -> bool:
+    """Called before starting a game. A game that went quiet is closed so the new one can start
+    (returns False); a live game blocks it and the player is told how to end it (returns True)."""
+    g = _game(context)
+    if not g:
+        return False
+    name = GAME_NAMES.get(g.get("kind"), "game")
+    query = update.callback_query
+    if _stale(g):
+        _end(context, update.effective_chat.id)
+        word = g.get("answer") if g.get("kind") == "seek" or not g.get("solved", True) else None
+        reveal = f" The word was <b>{word.upper()}</b>." if word else ""
+        await reply(update, f"🌫 The last {name} game had gone quiet, so I closed it.{reveal}")
+        return False
+    text = (f"A {name} game is already running — {_HOW_TO_END.get(g.get('kind'), 'finish it first')}. "
+            f"Quiet games close by themselves after {GAME_IDLE // 60} minutes; admins can /stopgame.")
+    if query:
+        await query.answer(text[:200], show_alert=True)
+    else:
+        await reply(update, "🌙 " + text)
+    return True
+
+
 def _end(context, chat_id=None):
     g = context.chat_data.pop("game", None)
     t = g.get("task") if g else None
@@ -319,8 +361,8 @@ async def menu_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type == ChatType.PRIVATE:
         return await query.answer("Games are played in groups 🌙", show_alert=True)
     action = query.data.split(":")[1]
-    if action not in ("menu", "lb") and _game(context):
-        return await query.answer("A game is already running — /stopgame to end it.", show_alert=True)
+    if action not in ("menu", "lb") and await game_busy(update, context):
+        return
     await query.answer()
     if action == "menu":
         return await _card(context.bot, update.effective_chat.id, "games", MENU_TEXT, menu_markup())
@@ -385,8 +427,8 @@ def is_answer(guess: str, target: str) -> bool:
 async def scramble_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type == ChatType.PRIVATE:
         return await update.effective_message.reply_text("🌟 Scramble is played in groups — add me to one!")
-    if _game(context):
-        return await update.effective_message.reply_text("🌙 A game is already running — /stopgame to end it.")
+    if await game_busy(update, context):
+        return
     arg = (context.args or [""])[0]
     rounds = max(1, min(15, int(arg))) if arg.isdigit() else 5
     await start_scramble(update, context, rounds)
@@ -397,6 +439,7 @@ async def start_scramble(update, context, rounds: int):
     db.touch_group(chat.id, chat.title, getattr(chat, "username", None), count_message=False)
     g = {"kind": "scr", "round": 0, "rounds": rounds, "answer": None, "scores": {},
          "starter": update.effective_user.id, "solved": True}
+    touch(g)
     context.chat_data["game"] = g
     set_thread(chat.id, update.effective_message)
     db.game_started(chat.id, "Scramble")
@@ -414,6 +457,7 @@ async def _scramble_next(context, chat_id, g):
         return await _scramble_finish(context, chat_id, g)
     word = pick_word(chat_id)
     g["round"] += 1
+    touch(g)
     base = challenge_text(word, f"🌟 <b>Round {g['round']}/{g['rounds']}</b> 🌟")
     g.update(answer=word, solved=False, hinted=False, posted=time.time(), base=base, hints=[])
     g["msg"] = await _say(context.bot, chat_id, base)

@@ -44,7 +44,8 @@ TROUBLESHOOT = (
     "2. Slow mode is on → turn it off\n"
     "3. Lots of commands were spammed → Telegram is rate-limiting; wait a minute\n"
     "4. No reply to /ping → the bot may be restarting; try again shortly\n\n"
-    "<b>\"Another game is running\"</b> → finish it, or /end (WordSeek) · /stopgame\n"
+    "<b>\"A game is already running\"</b> → finish it or /end (WordSeek). Games with no activity for "
+    "10 minutes close by themselves; admins can /stopgame\n"
     "<b>A real word isn't accepted</b> → check with /exists, then /reqaddword it\n\n"
     "Still stuck? /feedback your problem and it reaches the Avalon team."
 )
