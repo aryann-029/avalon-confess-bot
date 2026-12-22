@@ -12,8 +12,8 @@ answers earn more Stardust. Admins: /drops off (or on).
 Points: /top shows this group's leaderboard and the 🌍 world leaderboard. /groups lists the
 10 most active groups in the last 24 hours (private groups are never named publicly).
 
-For the bot to see guesses (normal messages) in a group, either make it a group admin or
-turn privacy mode off in @BotFather (/setprivacy → Disable).
+The bot's privacy mode is off, so it sees plain-text guesses in groups. A group that added
+Avalon before that change needs to re-add it (or make it an admin).
 
 Game activity is never written to the owner logs (it's play, not moderation).
 """
@@ -685,10 +685,10 @@ async def added_to_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
         chat = update.effective_chat
         db.touch_group(chat.id, chat.title, getattr(chat, "username", None))
         await _say(context.bot, update.effective_chat.id,
-                   "🌙 <b>Hello, everyone</b>\n\nI'm Avalon. I bring a few gentle word games to this group — "
-                   "type /games to play. Every hour a 🌟 scrambled word drops in — first to solve it wins.\n\n"
-                   "<i>Admins: make me an admin (or turn off my privacy mode in "
-                   "@BotFather) so I can see everyone's guesses.</i>", menu_markup())
+                   "🌙 <b>Hello, everyone</b>\n\nI'm Avalon — gentle word games for this group.\n\n"
+                   "🎮 /games · play WordSeek, Word Chain or Scramble\n"
+                   "🌟 Every hour a scrambled word drops in — first to solve it wins\n"
+                   "❓ /help · how each game works", menu_markup())
 
 
 def register(app):

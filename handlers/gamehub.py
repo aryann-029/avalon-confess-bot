@@ -38,7 +38,7 @@ SCRAMBLE_INFO = (
 TROUBLESHOOT = (
     "🛠 <b>Troubleshooting</b>\n\n"
     "<b>The bot ignores guesses or words</b>\n"
-    "→ Make Avalon a group admin, or in @BotFather send /setprivacy → Disable.\n\n"
+    "→ Remove Avalon from the group and add it back, or make it a group admin.\n\n"
     "<b>The bot doesn't answer /new, /startclassic…</b>\n"
     "1. The bot isn't in the group or is muted → add or unmute it\n"
     "2. Slow mode is on → turn it off\n"

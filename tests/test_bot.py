@@ -628,9 +628,9 @@ async def run():
     await W.gcmd(A, GRP, GH.group_help)
     check("/help in groups: games overview with a button per game", "Avalon · Games" in W.last()[2]
           and {"gh:seek", "gh:chain", "gh:scr"} <= set(W.last()[3].cbs()))
-    for page, needle in (("seek", "30 guesses"), ("chain", "/startmelim"), ("scr", "on the hour"), ("fix", "privacy")):
+    for page, needle in (("seek", "30 guesses"), ("chain", "/startmelim"), ("scr", "on the hour"), ("fix", "add it back")):
         await W.gclick(A, GRP, f"gh:{page}", GH.help_cb)
-        check(f"help page: {page}", needle in W.last()[2])
+        check(f"help page: {page}", needle in W.last()[2] and "BotFather" not in W.last()[2])
     await W.cmd(A, GH.gameinfo_cmd)
     first = W.last()
     check("/gameinfo opens on page 1 with Previous / Next (green)", "Page 1/4" in first[2] and "/new4" in first[2]
