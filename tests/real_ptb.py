@@ -333,6 +333,23 @@ async def run():
         await core.on_error(None, SimpleNamespace(error=err, bot=app.bot))
         check(name, bool(errors_since(n)) == should_report, errors_since(n))
 
+    print("\n[added to a group]")
+    NEWG = -100900
+
+    def member_update(old, new):
+        return {"chat": chat(NEWG), "from": user(ALICE), "date": int(time.time()),
+                "old_chat_member": {"status": old, "user": BOT},
+                "new_chat_member": {"status": new, "user": BOT, **({"until_date": 0} if new == "kicked" else {})}}
+    n = len(SENT)
+    await feed(app, "my_chat_member", member_update("left", "member"))
+    await feed(app, "message", {**_msg(ALICE, NEWG, None), "new_chat_members": [BOT]})
+    welcomes = [t for t in texts_to(NEWG, n) if "Hello, everyone" in t]
+    check("adding Avalon to a group posts the welcome exactly once", len(welcomes) == 1, texts_to(NEWG, n))
+    check("the welcome doesn't mention BotFather", welcomes and "BotFather" not in welcomes[0])
+    check("the group is recorded", db.get_group(NEWG) is not None)
+    await feed(app, "my_chat_member", member_update("member", "kicked"))
+    check("removing Avalon marks the group as left", db.get_group(NEWG)["left_at"] is not None)
+
     print("\n[privacy: group chatter]")
     await say(app, 7777, GROUP, "just chatting here")
     check("people who only chat in a group aren't stored as users", db.get_user(7777) is None)

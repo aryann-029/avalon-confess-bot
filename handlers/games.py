@@ -668,12 +668,26 @@ async def group_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await handler(update, context, g, update.message.text)
 
 
+WELCOME_GROUP = ("🌙 <b>Hello, everyone</b>\n\nI'm Avalon — gentle word games for this group.\n\n"
+                 "🎮 /games · play WordSeek, Word Chain or Scramble\n"
+                 "🌟 Every hour a scrambled word drops in — first to solve it wins\n"
+                 "❓ /help · how each game works")
+
+
 async def bot_membership(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Track when the bot is removed from a group (no more drops there)."""
+    """The bot was added to or removed from a group. Telegram always sends this update (unlike the
+    'X added Avalon' service message, which groups can hide), so the welcome is sent from here."""
     change = update.my_chat_member
-    if change and change.new_chat_member.status in ("left", "kicked"):
+    if not change or change.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP):
+        return
+    old, new = change.old_chat_member.status, change.new_chat_member.status
+    if new in ("left", "kicked"):
         db.group_left(change.chat.id)
         DROPS.pop(change.chat.id, None)
+    elif old in ("left", "kicked") and new in ("member", "administrator", "restricted"):
+        chat = change.chat
+        db.touch_group(chat.id, chat.title, getattr(chat, "username", None))
+        await _say(context.bot, chat.id, WELCOME_GROUP, menu_markup(), thread=None)
 
 
 async def group_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -681,14 +695,11 @@ async def group_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def added_to_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Keep the group's record fresh when the service message arrives (the welcome is sent by
+    bot_membership, so it's never posted twice)."""
     if any(m.id == context.bot.id for m in update.message.new_chat_members):
         chat = update.effective_chat
         db.touch_group(chat.id, chat.title, getattr(chat, "username", None))
-        await _say(context.bot, update.effective_chat.id,
-                   "🌙 <b>Hello, everyone</b>\n\nI'm Avalon — gentle word games for this group.\n\n"
-                   "🎮 /games · play WordSeek, Word Chain or Scramble\n"
-                   "🌟 Every hour a scrambled word drops in — first to solve it wins\n"
-                   "❓ /help · how each game works", menu_markup())
 
 
 def register(app):
