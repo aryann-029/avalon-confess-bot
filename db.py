@@ -350,6 +350,15 @@ def add_confession(user_id: int, text: str, mood: str | None = None) -> int:
     ).lastrowid
 
 
+def pending_confessions(limit: int = 10):
+    """Confessions still waiting for a moderator, oldest first."""
+    return _all("SELECT * FROM confessions WHERE status = 'pending' ORDER BY id LIMIT ?", (limit,))
+
+
+def count_pending_confessions() -> int:
+    return _one("SELECT COUNT(*) FROM confessions WHERE status = 'pending'")[0]
+
+
 def get_confession(cid: int):
     return _one("SELECT * FROM confessions WHERE id = ?", (cid,))
 

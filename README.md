@@ -87,6 +87,7 @@ The git history has one commit per step, so you can read the project in the orde
 | `/confess` | new confession | `/ban c42` | ban author of confession ID 42 |
 | `/random` `/latest` | read | `/ban m17` | ban sender of message m17 (owner can also use a user ID) |
 | `/search word` | search | `/unban c42` | undo |
+|  |  | `/pending` | re-send confessions still waiting for review |
 | `/mine` `/delete` | your posts | `/id` | show chat/user ID (setup) |
 | `/mylink` `/resetlink` `/pause` | inbox | | |
 | `/rules` `/help` `/cancel` | | | |

@@ -197,6 +197,30 @@ async def run():
     check("approve posts to the channel", any(str(p.get("chat_id")) == str(CHANNEL) for _, p in SENT[n:]))
     check("no errors in the confession flow", not errors_since(0), errors_since(0))
 
+    print("\n[/pending: a confession that never reached the review group]")
+    await click(app, BOB, BOB, "menu:confess", photo=True)
+    await say(app, BOB, BOB, "A confession whose review message got lost on the way.")
+    FAIL_NEXT["sendMessage"] = (502, "Bad Gateway")               # the review message is lost
+    await click(app, BOB, BOB, "cf:send")
+    lost = db._one("SELECT MAX(id) FROM confessions")[0]
+    check("it stays pending", db.get_confession(lost)["status"] == "pending")
+    check("the owner is warned in System Logs",
+          any(f"ID {lost} couldn't reach" in t for t in texts_to(LOGS["SYSTEM"])))
+    n = len(SENT)
+    await say(app, ALICE, ADMIN_CHAT, "/pending")
+    check("regular users can't use /pending", not texts_to(ADMIN_CHAT, n))
+    await say(app, MOD, ADMIN_CHAT, "/pending")
+    resent = [p for a, p in SENT[n:] if str(p.get("chat_id")) == str(ADMIN_CHAT) and "Still waiting" in str(p.get("text"))]
+    check("/pending re-sends it with Approve/Reject buttons",
+          resent and f"adm:ok:{lost}" in json.dumps(resent[-1].get("reply_markup")))
+    n = len(SENT)
+    await click(app, MOD, ADMIN_CHAT, f"adm:ok:{lost}")
+    check("approving the re-sent one posts it", db.get_confession(lost)["status"] == "approved"
+          and any(str(p.get("chat_id")) == str(CHANNEL) for _, p in SENT[n:]))
+    n = len(SENT)
+    await say(app, MOD, ADMIN_CHAT, "/pending")
+    check("nothing left waiting", any("No confessions are waiting" in t for t in texts_to(ADMIN_CHAT, n)))
+
     n = len(SENT)
     UPDATE_ID[0] += 1
     await feed(app, "callback_query", {"id": "old1", "from": user(ALICE), "chat_instance": "ci", "data": "menu:home",

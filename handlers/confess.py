@@ -102,13 +102,11 @@ async def confirm_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     cid = db.add_confession(user.id, text, mood)
     tag = f" · {moods.label(mood)}" if mood else ""
-    msg = await safe_send(context.bot, config.ADMIN_CHAT_ID,
-                          f"🆕 <b>New confession</b> · ID {cid}{tag}\n\n{quote(text)}",
-                          reply_markup=kb.admin_review(cid))
-    if msg:
-        db.set_admin_msg(cid, msg.message_id)
-    else:
+    if not await send_for_review(context.bot, db.get_confession(cid)):
         log.error("Could not deliver confession %s to admin chat — check ADMIN_CHAT_ID", cid)
+        await logs.send(context.bot, "system",
+                        f"⚠️ Confession ID {cid} couldn't reach the review group. "
+                        f"Send /pending there to get it back.")
     await logs.send(context.bot, "confessions",
                     f"📝 <b>Confession submitted</b> · ID {cid}{tag}\n🕒 {logs.stamp()}\n"
                     f"✍️ {logs.who(user.id)}\n\n{quote(text)}")
@@ -120,6 +118,34 @@ async def confirm_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ---------------------------------------------------------------- moderator side
+async def send_for_review(bot, c, again: bool = False) -> bool:
+    """Post a confession to the review group with Approve / Reject buttons."""
+    tag = f" · {moods.label(c['mood'])}" if c["mood"] else ""
+    head = "🔁 <b>Still waiting</b>" if again else "🆕 <b>New confession</b>"
+    msg = await safe_send(bot, config.ADMIN_CHAT_ID, f"{head} · ID {c['id']}{tag}\n\n{quote(c['text'])}",
+                          reply_markup=kb.admin_review(c["id"]))
+    if msg:
+        db.set_admin_msg(c["id"], msg.message_id)
+    return bool(msg)
+
+
+async def pending_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/pending — moderators: re-send every confession still waiting for review (buttons included).
+    Useful when a review message was missed, deleted or never arrived."""
+    if update.effective_user.id not in config.ADMIN_IDS:
+        return
+    total = db.count_pending_confessions()
+    if not total:
+        return await update.effective_message.reply_text("✨ No confessions are waiting for review.")
+    sent = 0
+    for c in db.pending_confessions(PENDING_BATCH):
+        sent += await send_for_review(context.bot, c, again=True)
+    more = f"\n{total - sent} more are waiting — send /pending again after reviewing these." if total > sent else ""
+    where = "" if update.effective_chat.id == config.ADMIN_CHAT_ID else " to the review group"
+    await update.effective_message.reply_text(f"📬 Re-sent {sent} waiting confession(s){where}.{more}")
+
+
+PENDING_BATCH = 10
 
 async def review_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """adm:ok / adm:no / adm:ban / adm:rm / adm:rmban : <confession id>"""
@@ -221,6 +247,7 @@ async def report_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def register(app):
     app.add_handler(CommandHandler("confess", confess_cmd, filters=filters.ChatType.PRIVATE))
+    app.add_handler(CommandHandler("pending", pending_cmd))
     app.add_handler(CallbackQueryHandler(confirm_cb, pattern=r"^cf:"))
     app.add_handler(CallbackQueryHandler(review_cb, pattern=r"^adm:(ok|no|ban|rm|rmban):"))
     app.add_handler(CallbackQueryHandler(report_cb, pattern=r"^rep:\d+$"))
