@@ -1,7 +1,7 @@
 """Profile pictures for the Avalon channel and the community chat (assets/pfp-*.jpg).
 
-Same night sky as the bot's cards: deep violet, a soft aurora, star dust, a gold crescent and a
-gold ring. Telegram crops profile pictures to a circle, so everything sits inside it.
+Same night sky as the bot's cards: deep violet, a soft aurora, star dust and a gold crescent
+(no frame or ring — it fights Telegram's own circle crop). Telegram crops profile pictures to a circle, so everything sits inside it.
 Fonts (SIL Open Font License, Google Fonts): Great Vibes and Cinzel — set PFP_FONT_DIR.
 Run: python tools/make_pfps.py
 """
@@ -119,9 +119,6 @@ def pfp(seed, subtitle, motif, out):
     img = crescent(img, C, N * .215, N * .075)
     d = ImageDraw.Draw(img, "RGBA")
     stars(d, seed, keep_clear=[(N * .18, N * .38, N * .82, N * .70), (N * .38, N * .12, N * .62, N * .32)])
-    # gold rings, inside Telegram's circular crop
-    for rr, a, wdt in ((N * .455, 230, 3 * S), (N * .438, 110, S)):
-        d.ellipse([C - rr, C - rr, C + rr, C + rr], outline=GOLD + (a,), width=wdt)
     title = ImageFont.truetype(FD + "GreatVibes-Regular.ttf.ttf", 250 * S)
     centred(d, N * .36, "Avalon", title, CREAM)
     yl = N * .625
