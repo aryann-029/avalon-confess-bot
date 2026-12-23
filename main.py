@@ -1,7 +1,9 @@
 """Avalon — anonymous confessions & anonymous inbox bot.  Run:  python main.py"""
 import logging
 
-from telegram import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats, Update
+from telegram import (BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats,
+                      BotCommandScopeChat, Update)
+from telegram.error import TelegramError
 from telegram.ext import Application
 
 import config
@@ -36,6 +38,13 @@ COMMANDS = [
     ("cancel", "Cancel what you are doing"),
 ]
 
+MOD_COMMANDS = [
+    ("pending", "Re-send confessions still waiting for review"),
+    ("stats", "Confession and user numbers"),
+    ("ban", "Ban the author/sender: /ban c42 or m17"),
+    ("unban", "Undo a ban: /unban c42"),
+    ("whois", "Owner: who is behind c42 / m17 / C12"),
+]
 GROUP_COMMANDS = [
     ("help", "All games and how to play"),
     ("new", "WordSeek — guess the 5-letter word"),
@@ -64,6 +73,11 @@ async def post_init(app: Application):
                                   scope=BotCommandScopeAllPrivateChats())
     await app.bot.set_my_commands([BotCommand(c, d) for c, d in GROUP_COMMANDS],
                                   scope=BotCommandScopeAllGroupChats())
+    try:                                          # the review group gets the moderator commands
+        await app.bot.set_my_commands([BotCommand(c, d) for c, d in MOD_COMMANDS],
+                                      scope=BotCommandScopeChat(config.ADMIN_CHAT_ID))
+    except TelegramError as e:
+        log.warning("Couldn't set the review group's command menu: %s", e)
     log.info("Avalon is running as @%s", app.bot.username)
     if not config.ADMIN_IDS:
         log.warning("ADMIN_IDS is empty — nobody can approve confessions!")

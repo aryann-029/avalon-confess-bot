@@ -62,9 +62,11 @@ def ref(user_id: int | None) -> str:
     return f"u-{digest[:8]}"
 
 
-def stamp() -> str:
+def stamp(ts: int | None = None) -> str:
+    """Now (or a stored unix time) in the owner's time zone."""
     tz = timezone(timedelta(minutes=config.LOG_TZ_OFFSET_MIN))
-    return datetime.now(tz).strftime("%d %b %Y, %H:%M")
+    when = datetime.fromtimestamp(ts, tz) if ts else datetime.now(tz)
+    return when.strftime("%d %b %Y, %H:%M")
 
 
 def conv(a: int, b: int) -> str:

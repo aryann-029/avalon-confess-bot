@@ -17,7 +17,7 @@ def setup(db_path, old_schema_sql=None, **env):
         def __init__(self, rows): self.rows = rows
         def cbs(self): return [b.cb for r in self.rows for b in r]
         def urls(self): return [b.url for r in self.rows for b in r if b.url]
-    for n in ["Update","BotCommand","BotCommandScopeAllPrivateChats","BotCommandScopeAllGroupChats","LinkPreviewOptions"]: setattr(tg, n, MagicMock())
+    for n in ["Update","BotCommand","BotCommandScopeAllPrivateChats","BotCommandScopeAllGroupChats","BotCommandScopeChat","LinkPreviewOptions"]: setattr(tg, n, MagicMock())
     tg.InlineKeyboardButton, tg.InlineKeyboardMarkup = Btn, Markup
     const = types.ModuleType("telegram.constants")
     const.ParseMode = types.SimpleNamespace(HTML="HTML"); const.ChatType = types.SimpleNamespace(PRIVATE="private")

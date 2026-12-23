@@ -220,6 +220,9 @@ async def run():
     n = len(SENT)
     await say(app, MOD, ADMIN_CHAT, "/pending")
     check("nothing left waiting", any("No confessions are waiting" in t for t in texts_to(ADMIN_CHAT, n)))
+    n = len(SENT)
+    await say(app, OWNER, OWNER, f"/whois c{lost}")
+    check("/whois c… shows the confession's status", any("posted" in t for t in texts_to(OWNER, n)))
 
     n = len(SENT)
     UPDATE_ID[0] += 1

@@ -59,8 +59,13 @@ async def whois_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines = [f"💬 Conversation C{arg[1:]}", f"👥 {logs.who(a)}", f"👥 {logs.who(b)}"]
     elif raw.startswith("c") and arg[1:].isdigit() and db.get_confession(int(arg[1:])):
         c = db.get_confession(int(arg[1:]))
+        status = {"pending": "⏳ waiting for review — /pending to bring it back", "approved": "✅ posted",
+                  "rejected": "❌ rejected", "removed": "🚫 removed by a moderator",
+                  "deleted": "🗑 deleted by its author"}.get(c["status"], c["status"])
         lines = [f"📝 Confession ID {c['id']}" + (f" (#{c['public_no']})" if c["public_no"] else ""),
-                 f"✍️ {logs.who(c['user_id'])}"]
+                 f"✍️ {logs.who(c['user_id'])}", f"📌 {status}",
+                 f"🕒 {logs.stamp(c['created_at'])}" if c["created_at"] else ""]
+        lines = [x for x in lines if x]
     elif arg.startswith("m") and arg[1:].isdigit() and db.get_message(int(arg[1:])):
         m = db.get_message(int(arg[1:]))
         lines = [f"📩 m{m['id']} · {logs.conv(m['sender_id'], m['recipient_id'])}",
