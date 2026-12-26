@@ -346,8 +346,9 @@ async def run():
     caps = [p["caption"] for a, p in SENT[n:] if a == "editMessageCaption"]
     won = [t for t in out if "solved it!" in t]
     check("the win message shows the player's own word, not Avalon's",
-          won and "SHELF" in won[-1] and "FLESH</i> works too" in won[-1], won)
-    check("the star card shows it too", caps and "Correct word: <b>SHELF</b>" in caps[-1], caps)
+          won and "SHELF" in won[-1] and "FLESH" not in won[-1], won)
+    check("the star card shows it too", caps and "Correct word: <b>SHELF</b>" in caps[-1]
+          and "FLESH" not in caps[-1].split("Correct word")[-1], caps)
 
     print("\n[drops and Telegram errors]")
     FAIL_NEXT["sendPhoto"] = (502, "Bad Gateway")

@@ -595,11 +595,9 @@ async def _delete(bot, chat_id, msgs) -> None:
 
 
 def solved_word(guess: str, target: str) -> tuple[str, str]:
-    """What to show for a correct answer: the word the player actually typed, plus a note naming
-    the word Avalon had in mind when they found a different real word (SHELF for FLESH)."""
-    guess = guess.strip().lower()
-    also = f" · <i>{target.upper()}</i> works too" if guess != target else ""
-    return guess, also
+    """What to show for a correct answer: the word the player actually typed (SHELF, even if
+    Avalon had FLESH in mind). The second value is kept empty: no "also" note."""
+    return guess.strip().lower(), ""
 
 
 def answer_line(word: str, user=None, took: float | None = None, also: str = "") -> str:
