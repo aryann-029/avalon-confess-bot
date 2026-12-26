@@ -489,7 +489,7 @@ async def _scramble_guess(update, context, g, text: str):
     if g["solved"] or not g["answer"] or not is_answer(text, g["answer"]):
         return
     if not fits_hint(text, g["answer"], 1 if g.get("hinted") else 0):
-        return await _wrong_after_hint(update, g["answer"], 1)
+        return                                   # doesn't match the hint: ignored, like any wrong word
     g["solved"] = True                       # claimed before any await: one winner per round
     user, chat_id = update.effective_user, update.effective_chat.id
     took = time.time() - g["posted"]
@@ -618,10 +618,6 @@ def fits_hint(guess: str, target: str, level: int) -> bool:
     return guess[0] == target[0] and (level < 2 or guess[-1] == target[-1])
 
 
-async def _wrong_after_hint(update, target: str, level: int):
-    await reply(update, f"❌ Incorrect — the word must match the hint: "
-                        f"<code>{hint_pattern(target, last=level >= 2)}</code>")
-
 
 def hint_pattern(word: str, last: bool = False) -> str:
     middle = ["_"] * (len(word) - 2)
@@ -653,10 +649,8 @@ async def _drop_guess(update, context, text: str) -> bool:
     star = DROPS.get(chat_id)
     if not star or not is_answer(text, star["answer"]):
         return False
-    level = star.get("hint_level", 0)
-    if not fits_hint(text, star["answer"], level):
-        await _wrong_after_hint(update, star["answer"], level)
-        return True
+    if not fits_hint(text, star["answer"], star.get("hint_level", 0)):
+        return False                             # doesn't match the hint: ignored, like any wrong word
     if DROPS.pop(chat_id, None) is not star:     # claimed before any await: one winner only
         return False
     star["task"].cancel()

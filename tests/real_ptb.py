@@ -356,8 +356,8 @@ async def run():
     games.DROPS[GROUP]["hint_level"] = 1                          # hint showed F _ _ _ _
     n = len(SENT)
     await say(app, CAROL, GROUP, "Shelf")
-    check("a word that contradicts the hint is marked incorrect and the star stays up",
-          any("Incorrect" in t and "F _ _ _ _" in t for t in texts_to(GROUP, n)) and GROUP in games.DROPS)
+    check("a word that contradicts the hint is quietly ignored and the star stays up",
+          not texts_to(GROUP, n) and GROUP in games.DROPS, texts_to(GROUP, n))
     await say(app, CAROL, GROUP, "flesh")
     check("the word that matches the hint still wins", GROUP not in games.DROPS)
     check("words that match a first-letter hint count", games.fits_hint("parrot", "parrot", 1)
