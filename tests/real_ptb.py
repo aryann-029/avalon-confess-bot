@@ -350,6 +350,21 @@ async def run():
     check("the star card shows it too", caps and "Correct word: <b>SHELF</b>" in caps[-1]
           and "FLESH" not in caps[-1].split("Correct word")[-1], caps)
 
+    print("\n[after a hint, other words must match it]")
+    await games.drop_star(app.bot, GROUP)
+    games.DROPS[GROUP]["answer"] = "flesh"
+    games.DROPS[GROUP]["hint_level"] = 1                          # hint showed F _ _ _ _
+    n = len(SENT)
+    await say(app, CAROL, GROUP, "Shelf")
+    check("a word that contradicts the hint is marked incorrect and the star stays up",
+          any("Incorrect" in t and "F _ _ _ _" in t for t in texts_to(GROUP, n)) and GROUP in games.DROPS)
+    await say(app, CAROL, GROUP, "flesh")
+    check("the word that matches the hint still wins", GROUP not in games.DROPS)
+    check("words that match a first-letter hint count", games.fits_hint("parrot", "parrot", 1)
+          and not games.fits_hint("raptor", "parrot", 1) and games.fits_hint("pratro", "parrot", 0))
+    check("two-letter hint checks the last letter too", not games.fits_hint("stale", "steal", 2)
+          and games.fits_hint("stale", "steal", 1))
+
     print("\n[drops and Telegram errors]")
     FAIL_NEXT["sendPhoto"] = (502, "Bad Gateway")
     FAIL_NEXT["sendMessage"] = (502, "Bad Gateway")

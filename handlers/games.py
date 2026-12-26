@@ -488,6 +488,8 @@ async def _scramble_timer(context, chat_id, g, round_no):
 async def _scramble_guess(update, context, g, text: str):
     if g["solved"] or not g["answer"] or not is_answer(text, g["answer"]):
         return
+    if not fits_hint(text, g["answer"], 1 if g.get("hinted") else 0):
+        return await _wrong_after_hint(update, g["answer"], 1)
     g["solved"] = True                       # claimed before any await: one winner per round
     user, chat_id = update.effective_user, update.effective_chat.id
     took = time.time() - g["posted"]
@@ -607,6 +609,20 @@ def answer_line(word: str, user=None, took: float | None = None, also: str = "")
     return f"🌫 Correct word: <b>{word.upper()}</b> · the star faded unsolved"
 
 
+def fits_hint(guess: str, target: str, level: int) -> bool:
+    """After a hint, a different real word only counts if it matches what the hint shows:
+    level 1 = the first letter, level 2 = the first and last letters."""
+    guess = guess.strip().lower()
+    if guess == target or level <= 0:
+        return True
+    return guess[0] == target[0] and (level < 2 or guess[-1] == target[-1])
+
+
+async def _wrong_after_hint(update, target: str, level: int):
+    await reply(update, f"❌ Incorrect — the word must match the hint: "
+                        f"<code>{hint_pattern(target, last=level >= 2)}</code>")
+
+
 def hint_pattern(word: str, last: bool = False) -> str:
     middle = ["_"] * (len(word) - 2)
     return " ".join([word[0].upper(), *middle, word[-1].upper() if last else "_"])
@@ -619,6 +635,7 @@ async def _drop_timeout(bot, chat_id, star):
         waited = at
         if DROPS.get(chat_id) is not star:
             return
+        star["hint_level"] = i + 1
         m = await _say(bot, chat_id, f"💡 <b>Hint:</b> <code>{hint_pattern(star['answer'], last=i > 0)}</code>",
                        thread=None)
         if m:
@@ -636,6 +653,10 @@ async def _drop_guess(update, context, text: str) -> bool:
     star = DROPS.get(chat_id)
     if not star or not is_answer(text, star["answer"]):
         return False
+    level = star.get("hint_level", 0)
+    if not fits_hint(text, star["answer"], level):
+        await _wrong_after_hint(update, star["answer"], level)
+        return True
     if DROPS.pop(chat_id, None) is not star:     # claimed before any await: one winner only
         return False
     star["task"].cancel()
