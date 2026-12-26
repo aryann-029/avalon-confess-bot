@@ -337,6 +337,18 @@ async def run():
     check("no separate 'Time's up' message", not any("Time's up" in str(p.get("text")) for _, p in calls))
     games.DROP_HINTS, games.DROP_TIMEOUT = (120, 300), 600
 
+    print("\n[another real word with the same letters]")
+    n = len(SENT)
+    await games.drop_star(app.bot, GROUP)
+    games.DROPS[GROUP]["answer"] = "flesh"                       # Avalon had FLESH in mind…
+    await say(app, CAROL, GROUP, "Shelf")                         # …the player finds SHELF
+    out = texts_to(GROUP, n)
+    caps = [p["caption"] for a, p in SENT[n:] if a == "editMessageCaption"]
+    won = [t for t in out if "solved it!" in t]
+    check("the win message shows the player's own word, not Avalon's",
+          won and "SHELF" in won[-1] and "FLESH</i> works too" in won[-1], won)
+    check("the star card shows it too", caps and "Correct word: <b>SHELF</b>" in caps[-1], caps)
+
     print("\n[drops and Telegram errors]")
     FAIL_NEXT["sendPhoto"] = (502, "Bad Gateway")
     FAIL_NEXT["sendMessage"] = (502, "Bad Gateway")

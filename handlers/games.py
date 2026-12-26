@@ -495,12 +495,13 @@ async def _scramble_guess(update, context, g, text: str):
     name, total = g["scores"].get(user.id, (user.first_name, 0))
     g["scores"][user.id] = (user.first_name, total + pts)
     db.add_game_points(chat_id, user.id, user.first_name, pts, game="scramble")
-    word, hints, msg, base = g["answer"], g.get("hints", []), g.get("msg"), g.get("base", "")
+    word, also = solved_word(text, g["answer"])
+    hints, msg, base = g.get("hints", []), g.get("msg"), g.get("base", "")
     await _say(context.bot, chat_id, f"🏆 {mention(user.id, user.first_name)} solved it! — "
-                                     f"<b>{word.upper()}</b>\n{CUR} {CURN} won: <b>{pts}</b>\n"
+                                     f"<b>{word.upper()}</b>{also}\n{CUR} {CURN} won: <b>{pts}</b>\n"
                                      f"⏱️ Time: {fmt_time(took)}")
     await _delete(context.bot, chat_id, hints)
-    await _reveal(context.bot, chat_id, msg, base, answer_line(word, user, took))
+    await _reveal(context.bot, chat_id, msg, base, answer_line(word, user, took, also))
 
     async def gap():
         await asyncio.sleep(SCRAMBLE_GAP)
@@ -593,9 +594,17 @@ async def _delete(bot, chat_id, msgs) -> None:
     msgs.clear()
 
 
-def answer_line(word: str, user=None, took: float | None = None) -> str:
+def solved_word(guess: str, target: str) -> tuple[str, str]:
+    """What to show for a correct answer: the word the player actually typed, plus a note naming
+    the word Avalon had in mind when they found a different real word (SHELF for FLESH)."""
+    guess = guess.strip().lower()
+    also = f" · <i>{target.upper()}</i> works too" if guess != target else ""
+    return guess, also
+
+
+def answer_line(word: str, user=None, took: float | None = None, also: str = "") -> str:
     if user:
-        return (f"✅ Correct word: <b>{word.upper()}</b> · solved by "
+        return (f"✅ Correct word: <b>{word.upper()}</b>{also} · solved by "
                 f"{mention(user.id, user.first_name)} in {fmt_time(took)}")
     return f"🌫 Correct word: <b>{word.upper()}</b> · the star faded unsolved"
 
@@ -637,12 +646,13 @@ async def _drop_guess(update, context, text: str) -> bool:
     pts = speed_reward(took)
     db.add_game_points(chat_id, user.id, user.first_name, pts, game="scramble")
     db.record_game(user.id, "scramble", won=True)
+    word, also = solved_word(text, star["answer"])
     await reply(update, f"🏆 {mention(user.id, user.first_name)} solved it! — "
-                        f"<b>{star['answer'].upper()}</b>\n\n{CUR} {CURN} won: <b>{pts}</b>\n"
+                        f"<b>{word.upper()}</b>{also}\n\n{CUR} {CURN} won: <b>{pts}</b>\n"
                         f"⏱️ Time: {fmt_time(took)}")
     await _delete(context.bot, chat_id, star.get("hints", []))
     await _reveal(context.bot, chat_id, star.get("msg"), star.get("base", ""),
-                  answer_line(star["answer"], user, took))
+                  answer_line(word, user, took, also))
     return True
 
 
