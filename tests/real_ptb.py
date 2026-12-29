@@ -402,6 +402,10 @@ async def run():
     check("adding Avalon to a group posts the welcome exactly once", len(welcomes) == 1, texts_to(NEWG, n))
     check("the welcome doesn't mention BotFather", welcomes and "BotFather" not in welcomes[0])
     check("the group is recorded", db.get_group(NEWG) is not None)
+    n = len(SENT)
+    await feed(app, "edited_message", {**_msg(ALICE, NEWG, None), "new_chat_members": [user(5555)],
+                                       "edit_date": int(time.time())})
+    check("a 'joined' update that isn't a normal message doesn't crash", not errors_since(n), errors_since(n))
     await feed(app, "my_chat_member", member_update("member", "kicked"))
     check("removing Avalon marks the group as left", db.get_group(NEWG)["left_at"] is not None)
 

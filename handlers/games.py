@@ -764,7 +764,8 @@ async def group_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def added_to_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Keep the group's record fresh when the service message arrives (the welcome is sent by
     bot_membership, so it's never posted twice)."""
-    if any(m.id == context.bot.id for m in update.message.new_chat_members):
+    msg = update.effective_message
+    if msg and any(m.id == context.bot.id for m in (msg.new_chat_members or ())):
         chat = update.effective_chat
         db.touch_group(chat.id, chat.title, getattr(chat, "username", None))
 
@@ -781,6 +782,7 @@ def register(app):
     app.add_handler(ChatMemberHandler(bot_membership, ChatMemberHandler.MY_CHAT_MEMBER))
     app.add_handler(CommandHandler("stopgame", stopgame_cmd, filters=GROUPS))
     app.add_handler(CallbackQueryHandler(menu_cb, pattern=r"^g:(mw4|mw5|mw6|scr|chain|lb|menu)$"))
-    app.add_handler(MessageHandler(GROUPS & filters.StatusUpdate.NEW_CHAT_MEMBERS, added_to_group))
+    app.add_handler(MessageHandler(GROUPS & filters.UpdateType.MESSAGE & filters.StatusUpdate.NEW_CHAT_MEMBERS,
+                                   added_to_group))
     app.add_handler(MessageHandler(GROUPS & filters.UpdateType.MESSAGE & filters.TEXT & ~filters.COMMAND,
                                    group_text))
